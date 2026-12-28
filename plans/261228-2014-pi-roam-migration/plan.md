@@ -24,7 +24,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 - **Roam does not load Pi CLI extensions.** It loads plugins: `plugin.json`, `plugin.ts` and `server.ts` / `worker.ts` / `web.tsx`.
 - **Roam already has much of what pi-light builds:** subagents, panes, Inbox, ask-a-person, git review, model picker, handoff.
 - **Roam's skill list reads folders only** (`~/.config/pi/skills`, `~/.agents/skills` and project folders), not plugins. The kit's skills need linking there.
-- **Your live Pi was clean on 2026-12-28:** built-in plugins only and one Anthropic provider. No OpenAI provider was listed, so Sol reviews need a sign-in first.
+- **Your live Pi was clean on 2026-12-28:** built-in plugins only, with Claude Max and, since that evening, Codex connected.
 - **Turning off a guard plugin in Roam runs any call that was waiting for approval.** Updates and rollback must stop all work first.
 
 ## Disposition

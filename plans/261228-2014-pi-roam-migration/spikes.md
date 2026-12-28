@@ -21,7 +21,6 @@ The guard tests mostly logged results instead of asserting them, and tried the s
 
 ## Still open
 - Billing of Claude Max in Roam: compare the usage page before and after one normal piece of work.
-- You sign in to OpenAI where Sol reviews should run.
 - macOS: the policy file, the folder install and the guard scripts need their own check in phase 5.
 
 ## Found in the kit (separate from this plan)

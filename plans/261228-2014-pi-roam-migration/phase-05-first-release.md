@@ -9,7 +9,7 @@
 - [ ] Put a pinned kit checkout on the Mac mini in a root-owned folder, for example under `/Library/Application Support/Pi/`, and name it as a folder source in the policy file. The skills link points to the same folder. Folder instead of Git: the app has no npm, and Git there could not read the private repository over SSH. Install any npm packages with your own Node first.
 - [ ] You run a reviewed script with `sudo` for the policy file and the kit folder: install, update and rollback. **Every kit update needs it**, not only the first install. Rehearse on the laptop, including that a folder owned by you is refused. A broken guard then stops all new sessions, so every update is tried on the laptop first.
 - [ ] Switch off the agents' terminal tools and prompt templates at Global.
-- [ ] Install the pinned kit, verify the guards on macOS, then link the skills. You sign in to OpenAI for Sol reviews.
+- [ ] Install the pinned kit, verify the guards on macOS, then link the skills. Codex is already connected there; check that a reviewer subagent runs on GPT-6.1 Sol.
 - [ ] README: install, update, rollback, and the tested version combination.
 - [ ] Kit release check runs both environments' tests, so a fix for one cannot break the other unnoticed.
 - [ ] Use it for real work for about a week and log every missing behaviour. Deferred features are reconsidered from that log only.

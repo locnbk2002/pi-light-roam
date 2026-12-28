@@ -7,7 +7,7 @@
 - [x] Install `@earendil-works/pi-roam@1.12.0` and start a separate Pi on the laptop with its own data directory, config home and port.
 - [x] Record the known-good versions of the CLI, `pi-light` and the kit; tag the kit (tags already existed).
 - [x] Record the Mac mini's state (table in [plan.md](./plan.md)): Roam 1.10.0, no npm in the app, no access to the private kit over SSH.
-- [ ] You sign in to OpenAI in the test Pi, so Sol reviews can run there.
+- [x] OpenAI sign-in: you connected Codex in the live Roam on the Mac mini. The test Pi needs none; reviews during development run from the CLI.
 
 ## Spikes (throwaway code; each ends with a written yes or no)
 - [x] **One repository, two hosts:** a copy of the kit with a root `plugin.json` passes `pi-roam plugin check` and loads in Roam, and the CLI still loads it. Roam's build rejects `__dirname`, `__filename` and `import.meta`, which the hook scripts and `routing-text.ts` use.
