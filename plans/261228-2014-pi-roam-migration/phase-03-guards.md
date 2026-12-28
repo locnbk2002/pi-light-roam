@@ -14,10 +14,12 @@ Why not extract everything first: the scripts read project policies, follow link
 - [ ] Agents' terminal tools are off: the gate refuses them outright, whatever Roam's own switch says.
 - [ ] Treat as high risk: installing or switching plugins, writing Roam's own config (such as `mcp.json`), and the `pi-roam` command.
 - [ ] Start one process per guard, in today's order, with the CLI's tool names (`Bash`, not `bash`: otherwise `rm -rf ~` is allowed), validated JSON, a clean environment and `security-sentinel.cjs`. Never run the scripts inside a shared helper: a broken guard then allows.
-- [ ] Load the plugin through a root-owned policy file (`/etc/pi/pi.json` on Linux; confirm the macOS path), so agents cannot switch it off and a broken guard stops new sessions.
+- [ ] Load the plugin through a root-owned policy file (`/etc/pi/pi.json` on Linux, `/Library/Application Support/Pi/pi.json` on macOS), so agents cannot switch it off and a broken guard stops new sessions. **The kit folder it names, and every folder above it, must be root's too:** a checkout in your home folder is refused. The spike's test helper also trusted the test user, so repeat this with the real ownership rules.
+- [ ] Small server part that records who answered a question. It answers only for a request made by the same session, conversation and call for the same action, and returns only what is needed. Phase 4 uses it too. The spike's version accepts any request: do not reuse it.
 - [ ] Carry every answer through: allow, warning, rewritten arguments, ask, block.
 - [ ] Privacy "ask" parks the call and shows a card in the chat and Inbox; approval covers that exact call once, in that folder and on that machine. A Stop withdraws the question. The CLI keeps its `APPROVED:` flow.
 - [ ] After an approval, check again: arguments, folder, machine and policy may have changed.
+- [ ] Run each call in the folder and machine that were checked. Roam looks them up again after the check, so a move in between could change them: use the checked environment, or refuse when it differs.
 - [ ] Time limits as today (5 seconds per guard, 10 in total). If the helper fails or times out: privacy, scout and destructive block; context-firewall allows.
 - [ ] Command approvals from Roam's `rc-approvals` recipe, unless a reviewed plugin passes the same tests. Rewrite the permission rules by hand: today the last match wins, there the strictest wins.
 - [ ] Rules need Admin to change. High-risk approvals accept only the owner, enforced on the server, not in prompt text.
@@ -26,6 +28,10 @@ Why not extract everything first: the scripts read project policies, follow link
 ## Done when
 - One set of guard cases gives the same verdicts, warnings and rewrites in the CLI and in Roam, apart from listed differences.
 - In Roam: reading a dotenv file asks, deleting the home folder is denied, `git push` asks, `ls` runs. Each is tried directly, from code mode and in a subagent.
+- A move to another folder or machine, before the approval or between check and run, never runs the call in an unchecked place. Tests look at the real destination.
+- A session cannot read another session's answers.
+- Subagents that run independently (not waited for) are gated too.
+- Tests assert what ran and what did not; the spike tests only logged it, so they are not reused as they are.
 - An agent cannot open or type into a terminal, also when Roam's own switch is on.
 - A broken, removed or switched-off guard never leaves a session running without guards.
 - Restart, refusal, changed arguments and very large inputs never run an unapproved call. The CLI suite still passes.

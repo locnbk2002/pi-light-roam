@@ -10,12 +10,13 @@
 - [ ] Prompt section from the shared text and Roam's tool map, stable between requests to keep the prompt cache.
 - [ ] `route` tool in a switchable set, returning a skill path that exists on the session's machine.
 - [ ] **Keep request binding.** Knowing who sent a message does not show it is the latest one. Bind each route to the input's entry ID, exact text and trusted author. The native entry ID replaces the CLI's generated ID.
-- [ ] Store one grant per conversation: entry ID, person, intent and scope. Check it in `beforeTool` before each gated call; a subagent uses its owner's grant. A widget or template can speak for a person, so check the entry's kind as well as its author.
-- [ ] Handle question answers separately. Roam delivers them as their own message type, not as a person's message: link each to its question and proposed action, and check who answered. The worker does not get that name, so a small server part records it; phase 3's approvals use the same part.
+- [ ] Store one grant per conversation: entry ID, person, intent and scope. Check it in `beforeTool` before each gated call; a subagent uses its owner's grant. A widget can speak for a person, so check the entry's kind as well as its author.
+- [ ] Handle question answers separately. Roam delivers them as their own message type, not as a person's message: link each to its question and proposed action, and check who answered. The worker does not get that name, so use the server part from phase 3.
 - [ ] Same behaviours as the CLI: standing permission, an approved task resumes after a subagent result, any new input suspends it.
 - [ ] Reviewer model follows the running model (Claude to Sol, GPT to Claude), read from the session.
-- [ ] Only the owner's inputs and answers grant high-risk actions. When a template, a widget or several people are involved, always ask the owner: a template replaces the typed words.
+- [ ] Only the owner's inputs and answers grant high-risk actions. When a widget or several people are involved, always ask the owner.
+- [ ] **Prompt templates:** a filled-in template looks exactly like typed words, so it cannot be detected afterwards. Switch templates off in Roam. Typed words count for a high-risk action only while the router can confirm templates are off for that conversation; otherwise, or if it cannot tell, it asks the owner.
 - [ ] Session context (date, plan and report paths, naming) changes only when its content does.
 
 ## Done when
-Tests cover: an older owner message, a faked sender block in text, two people, subagent and plugin input, accepted and refused questions, a correction during a run, a restart, a prompt template, a widget message, and two conversations with different tasks. Live: a question causes no edits, "fix X" does, a subagent result alone authorises nothing.
+Tests cover: an older owner message, a faked sender block in text, two people, subagent and plugin input, accepted and refused questions, a correction during a run, a restart, a template that names a push (it stays blocked until the owner answers), a widget message, and two conversations with different tasks. Live: a question causes no edits, "fix X" does, a subagent result alone authorises nothing.

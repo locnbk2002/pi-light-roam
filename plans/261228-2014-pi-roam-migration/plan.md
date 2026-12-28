@@ -75,7 +75,8 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 - The `ak-` prefix is removed in `pi-light-kit`, for both environments.
 - Roam agents use a shared, hosted browser shown inside Roam, not each person's local browser.
 - A few people will join, mainly to change and review UI. Nobody is invited before phase 7 is done.
-- The guards load from a root-owned policy file on the Mac mini, which you create with `sudo` in phase 5.
+- The guards load from a root-owned policy file on the Mac mini. The kit folder there must be root's too, so each kit update needs `sudo`.
+- Prompt templates are off in Roam: a filled-in template cannot be told from your own words.
 - Agents' terminal tools are off in Roam; `bash` stays, and people can still open terminals.
 - You keep the Claude Max subscription sign-in in Roam, for your own use, knowing the account and billing risk in the [accounts report](../reports/261228-2212-spike-accounts.md). Claude Team is not connected.
 - Each person uses their own model account in their own workspace. In your sessions, other people are Viewers only. (Replaces sharing your accounts.)
