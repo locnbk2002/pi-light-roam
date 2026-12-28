@@ -78,6 +78,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 - The guards load from a root-owned policy file on the Mac mini. The kit folder there must be root's too, so each kit update needs `sudo`.
 - Prompt templates are off in Roam: a filled-in template cannot be told from your own words.
 - Agents' terminal tools are off in Roam; `bash` stays, and people can still open terminals.
+- **Web search:** Codex's own search, through the official `codex` command in `bash` with your ChatGPT sign-in. No Exa or Brave. Tried on the Mac mini on 2026-12-29: one search with its source in 13 seconds.
 - You keep the Claude Max subscription sign-in in Roam, for your own use, knowing the account and billing risk in the [accounts report](../reports/261228-2212-spike-accounts.md). Claude Team is not connected.
 - Each person uses their own model account in their own workspace. In your sessions, other people are Viewers only. (Replaces sharing your accounts.)
 - Other people reach Roam through Cloudflare WARP and sign in with Roam's invite links. No Cloudflare Tunnel or access rule.

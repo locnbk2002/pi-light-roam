@@ -48,6 +48,8 @@ With a real second account:
 - removing it ends its access at once, including open pages.
 
 ## Risk
+The web search script uses the ChatGPT account signed in on that machine, so other people's agents must not reach yours.
+
 An agent with `bash` on the Mac mini could ask for an owner sign-in link, so other people's agents never work there.
 
 People who can message an agent can make it run commands on the Linux machine. Keeping it separate limits the damage; the guards only prevent accidents. Everyone in the shared workspace should be someone you trust with its code.
