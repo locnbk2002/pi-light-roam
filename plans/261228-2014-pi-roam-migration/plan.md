@@ -49,7 +49,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 | Phase | Name | Repository | Depends on | Status |
 |---|---|---|---|---|
 | 1 | [Foundation and spikes](./phase-01-foundation.md) | roam | - | Done |
-| 2 | [Skills, rules and roles for both](./phase-02-skills.md) | kit | 1 | Pending |
+| 2 | [Skills, rules and roles for both](./phase-02-skills.md) | kit | 1 | Built; release open |
 | 3 | [Guards and approvals in Roam](./phase-03-guards.md) | kit | 1 | Pending |
 | 4 | [Workflow routing in Roam](./phase-04-routing.md) | kit | 2, 3 | Pending |
 | 5 | [First release on the Mac mini](./phase-05-first-release.md) | all | 2-4 | Pending |
