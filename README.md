@@ -6,6 +6,7 @@
 |---|---|
 | `plugins/models` | `locbt.models`: automatic model fallback. It loads and does nothing yet. |
 | `scripts/test-pi.sh` | A throwaway Pi on `127.0.0.1:8810`, separate from your own Pi |
+| `scripts/link-skills.mjs` | Links the pi-light kit's skills into Pi Roam |
 
 Roam only finds plugins listed under `chord.plugins` in `package.json`; a new folder must be added there.
 
@@ -26,3 +27,20 @@ scripts/test-pi.sh pi plugin list        # any other pi-roam command
 
 The test Pi keeps everything in `.test-pi/` (ignored by Git) and cannot open your real home folder. To reset it, stop it
 and delete that folder.
+
+## Link the kit's skills
+
+```sh
+node scripts/link-skills.mjs --kit <kit checkout>            # shows what it would do
+node scripts/link-skills.mjs --kit <kit checkout> --apply    # also to update or roll back: name the other checkout
+node scripts/link-skills.mjs --remove
+```
+
+This makes one link, `~/.config/pi/skills/kit`, to the kit's `skills` folder. It replaces or removes only its own link.
+Run it as yourself, not with `sudo`: the kit may belong to root and be read-only.
+
+- It covers sessions that work on this machine only. A session on another machine needs the kit and the link there.
+- Keep the checkout where it is; Pi Roam's own `plugin-copies` folders are refused because it deletes old versions.
+- `XDG_CONFIG_HOME` does not move this folder: Pi Roam 1.12 always reads skills from `~/.config/pi/skills`.
+- Two skills of one name: Roam lists only one. The script warns about those in the same skills folder, not about
+  project skills or `~/.agents/skills`.
