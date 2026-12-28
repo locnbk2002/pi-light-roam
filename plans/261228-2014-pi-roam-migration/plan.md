@@ -79,6 +79,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 - Prompt templates are off in Roam: a filled-in template cannot be told from your own words.
 - Agents' terminal tools are off in Roam; `bash` stays, and people can still open terminals.
 - **Web search:** Codex's own search, through the official `codex` command in `bash` with your ChatGPT sign-in. No Exa or Brave. Tried on the Mac mini on 2026-12-29: one search with its source in 13 seconds.
+- GPT-6.2 Sol is the reviewer and fallback in Roam and in the CLI, instead of GPT-6.1 Sol.
 - You keep the Claude Max subscription sign-in in Roam, for your own use, knowing the account and billing risk in the [accounts report](../reports/261228-2212-spike-accounts.md). Claude Team is not connected.
 - Each person uses their own model account in their own workspace. In your sessions, other people are Viewers only. (Replaces sharing your accounts.)
 - Other people reach Roam through Cloudflare WARP and sign in with Roam's invite links. No Cloudflare Tunnel or access rule.
@@ -88,7 +89,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 | Question | Recommendation |
 |---|---|
 | Approvals: build our own, or adopt `g335g.approvals`? | Build a small one from Roam's recipe |
-| Claude account rotation in Roam? | No: one Claude account, with GPT-6.1 Sol as the fallback |
+| Claude account rotation in Roam? | No: one Claude account, with GPT-6.2 Sol as the fallback |
 | Mac mini installs: agent over SSH, or you? | You run reviewed commands |
 | Where does the Linux machine for shared work run? | A small separate Linux server; the Mac mini is short of memory (see phase 6) |
 | Which host name for HTTPS? | A name on your personal domain (WARP stays the company's); Roam's sign-in does not work over plain HTTP |

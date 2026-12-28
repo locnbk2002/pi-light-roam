@@ -12,7 +12,7 @@
 - [ ] Check web search from a researcher subagent, and what one search costs of the Plus limits (the trial used 55,000 input tokens, partly from long Codex instructions on the Mac mini).
 - [ ] Release the kit **before** the matching `pi-light` change (it removes `advisor` and `counsel` there). Rolling the kit back means rolling `pi-light` back too.
 - [ ] Switch off the agents' terminal tools and prompt templates at Global.
-- [ ] Install the pinned kit, verify the guards on macOS, then link the skills. Codex is already connected there; check that a reviewer subagent runs on GPT-6.1 Sol.
+- [ ] Install the pinned kit, verify the guards on macOS, then link the skills. Codex is already connected there; check that a reviewer subagent runs on GPT-6.2 Sol.
 - [ ] README: install, update, rollback, and the tested version combination.
 - [ ] Kit release check runs both environments' tests, so a fix for one cannot break the other unnoticed.
 - [ ] Use it for real work for about a week and log every missing behaviour. Deferred features are reconsidered from that log only.
