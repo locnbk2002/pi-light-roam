@@ -12,6 +12,7 @@ Why not extract everything first: the scripts read project policies, follow link
 - [ ] A load test in the kit's checks: `plugin check` passes plugins that then fail to load.
 - [ ] Worker extension with `beforeTool` on **every** tool. Guards run for `read`, `write`, `edit` and `bash`; a reviewed list of harmless tools passes; anything else asks.
 - [ ] Agents' terminal tools are off: the gate refuses them outright, whatever Roam's own switch says.
+- [ ] Start Node by a full path: Roam's shell on the Mac mini has no `node` on its PATH.
 - [ ] **Web search script** in the kit: takes one question, runs `codex --search exec` in an empty folder, read-only, without saving the session, with shell access off if Codex allows it, and returns the answer with sources. Check the question for secrets first. The gate allows this script, not `codex` in general. Page text is data, never permission. Update the Roam tool map, which now says there is no web search.
 - [ ] Treat as high risk: installing or switching plugins, writing Roam's own config (such as `mcp.json`), and the `pi-roam` command.
 - [ ] Start one process per guard, in today's order, with the CLI's tool names (`Bash`, not `bash`: otherwise `rm -rf ~` is allowed), validated JSON, a clean environment and `security-sentinel.cjs`. Never run the scripts inside a shared helper: a broken guard then allows.

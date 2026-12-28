@@ -11,6 +11,7 @@
 - [ ] `route` tool in a switchable set, returning a skill path that exists on the session's machine.
 - [ ] **Keep request binding.** Knowing who sent a message does not show it is the latest one. Bind each route to the input's entry ID, exact text and trusted author. The native entry ID replaces the CLI's generated ID.
 - [ ] Store one grant per conversation: entry ID, person, intent and scope. Check it in `beforeTool` before each gated call; a subagent uses its owner's grant. A widget can speak for a person, so check the entry's kind as well as its author.
+- [ ] The Roam text names the reviewer model (GPT-6.1 Sol). Without a name, the trial picked GPT-6.2 Sol.
 - [ ] Handle question answers separately. Roam delivers them as their own message type, not as a person's message: link each to its question and proposed action, and check who answered. The worker does not get that name, so use the server part from phase 3.
 - [ ] Same behaviours as the CLI: standing permission, an approved task resumes after a subagent result, any new input suspends it.
 - [ ] Reviewer model follows the running model (Claude to Sol, GPT to Claude), read from the session.
