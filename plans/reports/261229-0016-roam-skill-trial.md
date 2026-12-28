@@ -9,7 +9,7 @@
 | Question | Asked with `pi__things__workspace__ask` and two choices, ended its turn, and continued after the answer |
 | `/skill:cook <plan>` | Implemented the plan with tests; nothing was committed, as asked |
 | Review | A subagent on another vendor's model found two valid issues; the fixes went back to the same reviewer, which confirmed them |
-| Final check over SSH | 12 of 12 tests pass |
+| Result | The agent and the reviewer each reported 12 of 12 tests passing. The controller read the final code and saw that nothing was committed; its own test run printed no result before the folder was deleted |
 
 ## To carry into later phases
 - **`node` is not on the PATH of Roam's shell on the Mac mini** (it comes from nvm). The guards and the web search script must start Node, and `codex`, by a full path. Kit scripts that call `node` need it too.
