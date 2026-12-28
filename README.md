@@ -41,6 +41,8 @@ Run it as yourself, not with `sudo`: the kit may belong to root and be read-only
 
 - It covers sessions that work on this machine only. A session on another machine needs the kit and the link there.
 - Keep the checkout where it is; Pi Roam's own `plugin-copies` folders are refused because it deletes old versions.
+- When updating, link the new checkout before you delete the old one. A link whose target is gone cannot be recognised as
+  the script's own, so it is left alone until you confirm it: `--remove --kit <old kit path>`, then `--apply` again.
 - `XDG_CONFIG_HOME` does not move this folder: Pi Roam 1.12 always reads skills from `~/.config/pi/skills`.
 - Two skills of one name: Roam lists only one. The script warns about those in the same skills folder, not about
   project skills or `~/.agents/skills`.

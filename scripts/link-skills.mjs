@@ -27,11 +27,11 @@ const LINK_NAME = "kit";
 // In a Pi's data folder: Roam installs each version of a Git or npm source here, and deletes the old ones.
 const ROAM_INSTALL_FOLDERS = ["plugin-copies", "plugin-sources"];
 const USAGE = `usage: node scripts/link-skills.mjs --kit <path> [--dry-run | --apply] [--config-dir <folder>]
-       node scripts/link-skills.mjs --remove [--config-dir <folder>]
+       node scripts/link-skills.mjs --remove [--kit <path>] [--config-dir <folder>]
 
   --dry-run      show what --apply would do (the default)
   --apply        create the link, or point it at this kit
-  --remove       remove the link; --kit is not needed
+  --remove       remove the link; when the kit it points to is gone, --kit must name that kit's old path
   --config-dir   Pi's config folder (default: ~/.config/pi)`;
 
 /** Something this script won't do, with a message for the person running it. */
@@ -137,8 +137,11 @@ function nameIn(text) {
 	return name === "" ? undefined : name;
 }
 
-/** Where our link at `link` points; undefined when nothing is there. Refuses anything that is not ours. */
-function currentTarget(link) {
+/**
+ * Where our link at `link` points; undefined when nothing is there. Refuses anything that is not ours. `goneKit` is the
+ * path of a kit that no longer exists, named by the person to say that a dead link to it is ours.
+ */
+function currentTarget(link, goneKit) {
 	let stat;
 	try {
 		stat = lstatSync(link);
@@ -149,14 +152,27 @@ function currentTarget(link) {
 	if (!stat.isSymbolicLink()) {
 		throw new Refused(`${link} is a real ${stat.isDirectory() ? "folder" : "file"}, not our link; left alone`);
 	}
-	// A link is ours when it has the form we write, an absolute path ending in /skills, and that folder is in a kit (by
-	// its package name) or is gone together with its package.json. No record is kept, so nothing can get out of step.
+	// A link is ours when it has the form we write, an absolute path ending in /skills, and that folder is in a kit, by
+	// its package name. A dead link can't show that, so the person must name its kit. No record is kept.
 	const target = readlinkSync(link);
 	if (isAbsolute(target) && basename(target) === "skills") {
 		const manifest = packageOf(dirname(target));
-		if (manifest === undefined ? !existsSync(target) : manifest?.name === KIT_PACKAGE) return target;
+		if (manifest?.name === KIT_PACKAGE) return target;
+		if (manifest === undefined && !existsSync(target)) {
+			if (goneKit !== undefined && resolve(goneKit, "skills") === resolve(target)) return target;
+			const confirm = `--remove --kit ${quoted(dirname(target))} --config-dir ${quoted(dirname(dirname(link)))}`;
+			throw new Refused(
+				`${link} points to ${target}, which no longer exists, so it may not be ours; left alone.\n` +
+					`If it is the kit's old link, remove it first with: ${confirm}`,
+			);
+		}
 	}
 	throw new Refused(`${link} points to ${target}, which is not a kit; left alone`);
+}
+
+/** `path` as one word of a shell command. */
+function quoted(path) {
+	return `'${path.replaceAll("'", "'\\''")}'`;
 }
 
 /** Refuses when `link` no longer points to `target`: something changed it since we looked. */
@@ -184,8 +200,8 @@ function writeLink(link, target, current) {
 	}
 }
 
-function remove(link) {
-	const current = currentTarget(link);
+function remove(link, goneKit) {
+	const current = currentTarget(link, goneKit);
 	if (current === undefined) {
 		console.log(`Nothing to remove: ${link} does not exist.`);
 		return;
@@ -238,7 +254,7 @@ function optionsOf(args) {
 	if ([values["dry-run"], values.apply, values.remove].filter(Boolean).length > 1) {
 		throw new Error("choose one of --dry-run, --apply and --remove");
 	}
-	if (!values.remove && !values.kit) throw new Error("--kit is missing");
+	if (values.kit === "" || (!values.remove && values.kit === undefined)) throw new Error("--kit is missing");
 	if (values["config-dir"] === "") throw new Error("--config-dir is empty");
 	return values;
 }
@@ -259,7 +275,7 @@ function main() {
 	// on Linux, but not its skills.
 	const link = join(resolve(options["config-dir"] ?? join(homedir(), ".config", "pi")), "skills", LINK_NAME);
 	try {
-		if (options.remove) remove(link);
+		if (options.remove) remove(link, options.kit);
 		else linkKit(options.kit, link, options.apply);
 		return 0;
 	} catch (error) {

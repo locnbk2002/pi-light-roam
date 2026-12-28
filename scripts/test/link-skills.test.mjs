@@ -138,17 +138,37 @@ it("moves to another checkout and back, leaving other skills alone", () => {
 	assert.equal(existsSync(join(old, "skills/one/SKILL.md")), true);
 });
 
-it("replaces and removes its link when the old checkout is gone", () => {
-	const old = makeKit("v1");
+it("removes a link to a checkout that is gone only when told which one", () => {
+	const old = makeKit("the old kit");
 	const next = makeKit("v2");
 	succeeds(["--kit", old, "--apply"]);
 	rmSync(old, { recursive: true });
-	succeeds(["--kit", next, "--apply"]);
-	assert.equal(readlinkSync(link), join(next, "skills"));
-	rmSync(next, { recursive: true });
-	assert.match(succeeds(["--remove"]).stdout, /Removed: /);
+	const confirm = `--remove --kit '${old}' --config-dir '${config}'`;
+	for (const args of [["--remove"], ["--remove", "--kit", next], ["--kit", next], ["--kit", next, "--apply"]]) {
+		const { status, stderr } = run(args);
+		assert.equal(status, 1, args.join(" "));
+		assert.ok(stderr.includes(join(old, "skills")) && stderr.includes(confirm), stderr);
+		assert.equal(readlinkSync(link), join(old, "skills"));
+	}
+	assert.match(succeeds(["--remove", "--kit", `${old}/`]).stdout, /Removed: /);
 	assert.deepEqual(entries(), []);
 	assert.match(succeeds(["--remove"]).stdout, /Nothing to remove/);
+	succeeds(["--kit", next, "--apply"]);
+	assert.equal(readlinkSync(link), join(next, "skills"));
+});
+
+it("leaves somebody else's dead link alone, also when it looks like ours", () => {
+	const kit = makeKit("kit");
+	const target = join(home, "unmounted/skills");
+	mkdirSync(join(config, "skills"), { recursive: true });
+	symlinkSync(target, link);
+	const before = lstatSync(link);
+	for (const args of [["--remove"], ["--remove", "--kit", kit], ["--kit", kit], ["--kit", kit, "--apply"]]) {
+		refuses(args, /no longer exists/);
+	}
+	assert.equal(readlinkSync(link), target);
+	assert.equal(lstatSync(link).ino, before.ino);
+	assert.deepEqual(entries(), ["kit"]);
 });
 
 it("leaves everything alone that is not its own link", () => {
