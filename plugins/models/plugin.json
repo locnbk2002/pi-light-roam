@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.models",
+  "version": "0.0.0",
+  "title": "Models",
+  "description": "Model fallback for Pi Roam sessions. This version loads and does nothing yet."
+}

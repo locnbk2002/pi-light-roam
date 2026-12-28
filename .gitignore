@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# The test Pi's home, data and temporary files (scripts/test-pi.sh)
+/.test-pi/
+
+# Throwaway work: spikes, clones, local caches
+/.scratch/
+
+# Packed archives
+*.tgz
+*.tar.gz
+
+# Logs and secrets
+*.log
+.env
+.env.*
