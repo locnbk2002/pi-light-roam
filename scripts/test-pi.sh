@@ -40,13 +40,18 @@ check_tools() {
 }
 
 # The test Pi's own folders, its config and this repository's plugins, each made once: an edited pi.json is kept.
-# The plugins come in through the Pi's own plugin folder. `plugin install <this repository>` is refused: the running Pi's
+# The plugins come in through the Pi's own plugin folder, one link per plugin, never one to this repository: Pi Roam
+# refuses it as a source and builds no plugin from it that uses a built-in plugin's contract, because the running Pi's
 # built-in plugins are inside it (node_modules).
 prepare() {
 	umask 077
-	local config=$TEST_HOME/.config/pi/server/$NAME
+	local plugin config=$TEST_HOME/.config/pi/server/$NAME
 	mkdir -p "$config/plugins" "$TEST_TMP"
-	[[ -e $config/plugins/pi-light-roam ]] || ln -sfn "$REPO" "$config/plugins/pi-light-roam"
+	# The link earlier versions of this script made.
+	[[ ! -L $config/plugins/pi-light-roam ]] || rm "$config/plugins/pi-light-roam"
+	for plugin in "$REPO"/plugins/*/; do
+		ln -sfn "${plugin%/}" "$config/plugins/$(basename "$plugin")"
+	done
 	[[ -f $config/pi.json ]] || cat >"$config/pi.json" <<-JSON
 		{
 		  "port": $PORT,
