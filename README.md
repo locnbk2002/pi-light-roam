@@ -4,7 +4,7 @@
 
 | Path | What |
 |---|---|
-| `plugins/models` | `locbt.models`: automatic model fallback. It loads and does nothing yet. |
+| [`plugins/models`](plugins/models/README.md) | `locbt.models`: an ordered model list per place, told to the agents |
 | `scripts/test-pi.sh` | A throwaway Pi on `127.0.0.1:8810`, separate from your own Pi |
 | `scripts/link-skills.mjs` | Links the pi-light kit's skills into Pi Roam |
 
@@ -17,13 +17,17 @@ Needs Linux with Landlock, util-linux 2.40 or newer (`setpriv`) and Node 26.15.1
 ```sh
 npm ci
 npm run check                            # TypeScript and `pi-roam plugin check`
-npm test                                 # a real session worker with a scripted model; no sign-in
+npm test                                 # real servers and session workers with stand-in models; no sign-in
+npm run test:page                        # the Settings page; needs Chrome or Chromium, or CHROMIUM_BIN=<its path>
 
 scripts/test-pi.sh start                 # also: stop, status, restart
 scripts/test-pi.sh pi login --link       # a single-use owner link, valid 10 minutes
 scripts/test-pi.sh pi apply              # load your edits
 scripts/test-pi.sh pi plugin list        # any other pi-roam command
 ```
+
+In tests, load a plugin by its own folder, not by this repository: Pi Roam builds no plugin that uses a built-in plugin's
+contract from a repository whose `node_modules` hold the running Pi Roam.
 
 The test Pi keeps everything in `.test-pi/` (ignored by Git) and cannot open your real home folder. To reset it, stop it
 and delete that folder.

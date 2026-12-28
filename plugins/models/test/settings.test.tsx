@@ -1,0 +1,98 @@
+// The model list's Settings part in a real page: what a person adds, moves and removes reaches the server, what isn't on
+// offer is named, and a reader changes nothing.
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import { useThing } from "@earendil-works/pi-roam/v1/web";
+import { waitFor, within } from "@testing-library/dom";
+import { type ModelEntry, type ModelListId, ModelListKind } from "../contract.ts";
+import { LIST_READ, ModelListSettings } from "../settings.tsx";
+import { connectProviders } from "./settings.node.ts";
+
+const CLAUDE: ModelEntry = { provider: "studio", model: "claude-test", thinking: "high" };
+// Named as in a file, without a level.
+const GPT: ModelEntry = { provider: "workshop", model: "gpt-test" };
+const GONE: ModelEntry = { provider: "01a2-gone", account: "Old account", model: "gone-1" };
+
+function Part({ list, workspace }: { readonly list: ModelListId; readonly workspace: WorkspaceId }) {
+	const hold = useThing(ModelListKind, workspace, list, LIST_READ);
+	if (hold.kind !== "ready") return null;
+	const route = { piece: undefined } as never; // the part reads no address
+	return (
+		<ModelListSettings held={hold.held} kept={null} readOnly={false} route={route} thing={list} workspace={workspace} />
+	);
+}
+
+/** A page with a list of `models` in Team, shown to a person with role `as`. */
+async function listPage(models: ModelEntry[], as: "editor" | "viewer" = "editor") {
+	await connectProviders();
+	const page = await componentPage({ as });
+	const list = await page.make(ModelListKind, { name: "Models", input: { models, roles: {} } });
+	page.render(<Part list={list} workspace={page.team} />);
+	return page;
+}
+
+/** The entries as the page names them, in order. */
+const entries = () =>
+	[...document.querySelectorAll("[data-model-list-entry]")].map((entry) => entry.getAttribute("aria-label"));
+
+/** Waits until the page shows exactly `names`. */
+const showing = (...names: string[]) => waitFor(() => assert.deepEqual(entries(), names));
+
+it("adds, moves and removes models, each saved at once", async () => {
+	const page = await listPage([CLAUDE]);
+	await showing("1. Preferred claude-test");
+	await page.screen.findByText(/no reviewer here/);
+
+	const add = page.screen.getByRole("region", { name: "Add a model" });
+	await page.user.click(within(add).getByRole("combobox"));
+	await page.user.click(await page.screen.findByRole("option", { name: /GPT Test/ }));
+	await showing("1. Preferred claude-test", "2. Fallback gpt-test");
+	await page.screen.findByText("Its work is reviewed by GPT Test (workshop).");
+
+	await page.user.click(page.screen.getByRole("button", { name: "Move gpt-test up" }));
+	await showing("1. Preferred gpt-test", "2. Fallback claude-test");
+	await page.user.click(await page.screen.findByRole("button", { name: "Remove claude-test" }));
+	await showing("1. Preferred gpt-test");
+	const saved = page.calls.log.filter(({ method }) => method === "setModels");
+	assert.equal(saved.length, 3);
+});
+
+it("keeps what is not on offer and says why it is skipped", async () => {
+	const page = await listPage([GONE, { ...GPT, model: "gpt-old" }, CLAUDE]);
+	await page.screen.findByText('Skipped: no model provider "Old account" is on offer here.');
+	await page.screen.findByText('Skipped: "workshop" does not offer this model.');
+	await showing("1. Preferred gone-1", "2. Fallback gpt-old", "3. Fallback claude-test");
+});
+
+it("refuses a model that is in the list already", async () => {
+	const page = await listPage([CLAUDE]);
+	const add = await page.screen.findByRole("region", { name: "Add a model" });
+	for (const _ of [1, 2]) {
+		await page.user.click(await within(add).findByRole("combobox"));
+		await page.user.click(await page.screen.findByRole("option", { name: /GPT Small/ }));
+		await showing("1. Preferred claude-test", "2. Fallback gpt-small");
+	}
+	await page.screen.findByText('"gpt-small" of this provider is in the list already.');
+});
+
+it("gives a role a model of its own", async () => {
+	const page = await listPage([CLAUDE]);
+	await page.loaded();
+	const field = await page.screen.findByRole("textbox", { name: "Role name" });
+	await page.user.click(field);
+	await page.user.type(field, "counsel");
+	const roles = document.querySelector<HTMLElement>("[data-model-list-roles]")!;
+	await page.user.click(await within(roles).findByRole("combobox", { name: "Model" }));
+	await page.user.click(await page.screen.findByRole("option", { name: /GPT Test/ }));
+	await showing("1. Preferred claude-test", "counsel gpt-test");
+});
+
+it("shows a reader the list with nothing to press", async () => {
+	const page = await listPage([CLAUDE, GPT], "viewer");
+	await showing("1. Preferred claude-test", "2. Fallback gpt-test");
+	await page.loaded();
+	for (const control of ["button", "combobox", "textbox"])
+		assert.equal(page.screen.queryAllByRole(control).length, 0, control);
+});

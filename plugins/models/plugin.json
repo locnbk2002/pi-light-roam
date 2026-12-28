@@ -3,5 +3,7 @@
   "name": "locbt.models",
   "version": "0.0.0",
   "title": "Models",
-  "description": "Model fallback for Pi Roam sessions. This version loads and does nothing yet."
+  "description": "An ordered model list per place: a preferred model, fallbacks and models for roles, told to the agents.",
+  "icon": "smart_toy",
+  "requires": ["pi.harness", "pi.providers"]
 }
