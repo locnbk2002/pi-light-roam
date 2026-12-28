@@ -11,7 +11,8 @@ Why not extract everything first: the scripts read project policies, follow link
 - [ ] Roam plugin files at the kit's root, with separate entry files that never import code using `import.meta` or `__dirname`, `pi-roam-plugin` keyword, Roam as an optional peer limited to tested versions, and a separate TypeScript config.
 - [ ] A load test in the kit's checks: `plugin check` passes plugins that then fail to load.
 - [ ] Worker extension with `beforeTool` on **every** tool. Guards run for `read`, `write`, `edit` and `bash`; a reviewed list of harmless tools passes; anything else asks.
-- [ ] Treat as high risk: opening or typing into terminals, installing or switching plugins, writing Roam's own config (such as `mcp.json`), and the `pi-roam` command.
+- [ ] Agents' terminal tools are off: the gate refuses them outright, whatever Roam's own switch says.
+- [ ] Treat as high risk: installing or switching plugins, writing Roam's own config (such as `mcp.json`), and the `pi-roam` command.
 - [ ] Start one process per guard, in today's order, with the CLI's tool names (`Bash`, not `bash`: otherwise `rm -rf ~` is allowed), validated JSON, a clean environment and `security-sentinel.cjs`. Never run the scripts inside a shared helper: a broken guard then allows.
 - [ ] Load the plugin through a root-owned policy file (`/etc/pi/pi.json` on Linux; confirm the macOS path), so agents cannot switch it off and a broken guard stops new sessions.
 - [ ] Carry every answer through: allow, warning, rewritten arguments, ask, block.
@@ -25,6 +26,7 @@ Why not extract everything first: the scripts read project policies, follow link
 ## Done when
 - One set of guard cases gives the same verdicts, warnings and rewrites in the CLI and in Roam, apart from listed differences.
 - In Roam: reading a dotenv file asks, deleting the home folder is denied, `git push` asks, `ls` runs. Each is tried directly, from code mode and in a subagent.
+- An agent cannot open or type into a terminal, also when Roam's own switch is on.
 - A broken, removed or switched-off guard never leaves a session running without guards.
 - Restart, refusal, changed arguments and very large inputs never run an unapproved call. The CLI suite still passes.
 

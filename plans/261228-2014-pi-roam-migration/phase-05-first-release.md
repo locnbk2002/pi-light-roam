@@ -8,6 +8,7 @@
 - [ ] Update the Pi Roam app from 1.10.0 to the version tested in phase 1, after the backup, and check that your data opens.
 - [ ] Put a pinned kit checkout on the Mac mini and install it as a folder source: the app has no npm, and Git there could not read the private repository over SSH. Install any npm packages with your own Node first.
 - [ ] You create the policy file for the guard plugin with `sudo`. A broken guard then stops all new sessions, so every update is tried on the laptop first.
+- [ ] Switch off the agents' terminal tools at Global.
 - [ ] Install the pinned kit, verify the guards on macOS, then link the skills. You sign in to OpenAI for Sol reviews.
 - [ ] README: install, update, rollback, and the tested version combination.
 - [ ] Kit release check runs both environments' tests, so a fix for one cannot break the other unnoticed.

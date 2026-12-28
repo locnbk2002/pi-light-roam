@@ -75,6 +75,8 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 - The `ak-` prefix is removed in `pi-light-kit`, for both environments.
 - Roam agents use a shared, hosted browser shown inside Roam, not each person's local browser.
 - A few people will join, mainly to change and review UI. Nobody is invited before phase 7 is done.
+- The guards load from a root-owned policy file on the Mac mini, which you create with `sudo` in phase 5.
+- Agents' terminal tools are off in Roam; `bash` stays, and people can still open terminals.
 - You keep the Claude Max subscription sign-in in Roam, for your own use, knowing the account and billing risk in the [accounts report](../reports/261228-2212-spike-accounts.md). Claude Team is not connected.
 - Each person uses their own model account in their own workspace. In your sessions, other people are Viewers only. (Replaces sharing your accounts.)
 - Other people reach Roam through Cloudflare WARP and sign in with Roam's invite links. No Cloudflare Tunnel or access rule.
@@ -83,15 +85,13 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 
 | Question | Recommendation |
 |---|---|
-| Root-owned policy file for the guards on the Mac mini? | Yes: without it, a broken or switched-off guard leaves sessions unguarded |
-| Terminal tools for agents? | Off: typed text cannot be checked reliably |
 | Approvals: build our own, or adopt `g335g.approvals`? | Build a small one from Roam's recipe |
 | Claude account rotation in Roam? | No: one Claude account, with GPT-6.1 Sol as the fallback |
 | Mac mini installs: agent over SSH, or you? | You run reviewed commands |
 | Where does the Linux machine for shared work run? | A small separate Linux server; the Mac mini is short of memory (see phase 6) |
 | Which host name for HTTPS? | A name on your personal domain (WARP stays the company's); Roam's sign-in does not work over plain HTTP |
 
-The first three are needed before or during phase 3. Phase 1's answers are in [spikes.md](./spikes.md).
+The approvals question is needed before or during phase 3. Phase 1's answers are in [spikes.md](./spikes.md).
 
 ## Mac mini, checked over SSH on 2026-12-28 (read only)
 
