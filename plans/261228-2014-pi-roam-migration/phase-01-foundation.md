@@ -17,7 +17,7 @@
 - [x] **Approval wake:** a parked call survives a restart, and is checked again when it wakes.
 - [x] **Authority:** the worker can read an input's entry ID, exact text and author, and can link a question's answer to its question and the person who answered.
 - [x] **Skill links:** linked skills are listed with their expected origin, and `../other-skill/` references and scripts work through the link.
-- [ ] **Two logins and billing:** two Anthropic providers can live at Global; note how the native sign-in is billed compared with `claude-bridge`. Stop and report if it draws on extra usage.
+- [x] **Two logins and billing:** two Anthropic providers can live at Global; note how the native sign-in is billed compared with `claude-bridge`. Stop and report if it draws on extra usage.
 
 ## Done when
 `spikes.md` holds all eight answers, and later phases are adjusted for any "no".
