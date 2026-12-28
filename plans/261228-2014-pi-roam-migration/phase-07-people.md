@@ -3,7 +3,9 @@
 **Goal:** a few people work on UI in Roam without reaching your Mac, your other projects or your personal sign-ins.
 
 ## Decide first
-- [x] **Model accounts:** shared projects use your accounts. Everyone's work counts against your limits, so set a cheaper default model for the shared workspace.
+- [x] **Model accounts:** each person uses their own account, in their own workspace. A session uses the accounts available to it, whoever sends the message.
+- [x] **Your sessions:** other people are Viewers only. To change something, they work in their own workspace on the same Git repository.
+- [ ] **Which accounts:** ChatGPT/Codex sign-in, or an API key. A Claude subscription sign-in in Roam carries an account risk (see the [accounts report](../reports/261228-2212-spike-accounts.md)); each person must know this and that their sign-in is stored on the Mac mini.
 - [x] **Access:** other people use Cloudflare WARP. Your SSH tunnel stays for you only.
 - [x] **Sign-in:** Roam's own invite links decide who gets in. No Cloudflare Tunnel and no Cloudflare access rule.
 
@@ -25,10 +27,12 @@ From the laptop, WARP already routes to the Mac mini (`192.168.1.62`), so no Clo
 Everyone on the local network or the team's WARP who can reach the Mac mini will see Roam's sign-in page. Only invited people get past it.
 
 ## Tasks
-- [ ] One workspace for shared projects. Invite people there, never at Global.
-- [ ] Agents in that workspace have no Work on This device; they work only on the Linux machine.
-- [ ] Roles: Participant to chat with agents and watch the browser. Driving the browser also needs Editor at the place, which also gives terminals on it. Give it only where that is acceptable.
-- [ ] Let the shared workspace's agents use your model providers without letting other people change or sign in to them. Watch usage in the first weeks.
+- [ ] Move your model sign-ins from Global into your own workspace: a sign-in at Global reaches everyone's agents.
+- [ ] One private workspace per person, where they are Admin so they can sign in. Never invite anyone at Global.
+- [ ] Setup check in `pi-light-roam`: warn when a model sign-in is at Global, or when someone other than you is above Viewer in your workspace.
+- [ ] Agents in other people's workspaces have no Work on This device; they work only on the Linux machine.
+- [ ] Browser: each person drives and comments in a browser in their own workspace. Check what a Viewer of your session can do in its browser; expect watching only.
+- [ ] Optional: one shared workspace for working together in the same session, only with an API key that has a spending limit. No personal sign-in there.
 - [ ] Decide who may approve commands there. High-risk actions (push, merge, deploy) stay with you unless you name someone.
 - [ ] Git: a repository-limited key on the Linux machine, work on branches, and merge through review. Decide whose name commits carry.
 - [ ] Routing: record who asked for a change; one person's approval does not cover another person's request.
@@ -37,9 +41,13 @@ Everyone on the local network or the team's WARP who can reach the Mac mini will
 ## Done when
 With a real second account:
 - its invite link signs it in through WARP and it stays signed in; without an invite, the same address shows nothing but the sign-in page;
-- it sees only the shared workspace, and cannot use This device, change your model sign-ins or open your private sessions;
+- it sees only its own workspace and the sessions you shared; it cannot use This device or your model accounts;
+- as a Viewer of your session it can read but not send;
+- a request in its own workspace runs on its own account;
 - its request cannot trigger a push or merge without the right approval;
 - removing it ends its access at once, including open pages.
 
 ## Risk
+An agent with `bash` on the Mac mini could ask for an owner sign-in link, so other people's agents never work there.
+
 People who can message an agent can make it run commands on the Linux machine. Keeping it separate limits the damage; the guards only prevent accidents. Everyone in the shared workspace should be someone you trust with its code.

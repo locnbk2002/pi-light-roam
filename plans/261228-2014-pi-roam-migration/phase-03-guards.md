@@ -3,15 +3,19 @@
 **Repository:** `pi-light-kit`. **Goal:** protection equal to today's before agents do real work in Roam, without touching how the CLI is guarded.
 
 ## Approach
-Run the kit's **existing** guard scripts from Roam, as a helper process on the session's machine. The CLI already runs them this way, so both environments share the same files from day one and the CLI needs no rewrite. A full in-process core stays possible later, if the measured delay matters.
+Run the kit's **existing** guard scripts from Roam, as separate processes on the session's machine. The CLI already runs them this way, so both environments share the same files from day one and the CLI needs no rewrite. A full in-process core stays possible later, if the measured delay matters.
 
 Why not extract everything first: the scripts read project policies, follow links, keep approvals and count repeats on disk, and they return more than allow, ask or block (context-firewall also warns and rewrites the command). Moving all that at once would put the daily CLI at risk.
 
 ## Tasks
-- [ ] Roam plugin files at the kit's root, `pi-roam-plugin` keyword, Roam as an optional peer limited to tested versions, and a separate TypeScript config.
-- [ ] Always-installed worker extension: `beforeTool` on `read`, `write`, `edit`, `bash`, calling one helper that runs the guards in today's order.
+- [ ] Roam plugin files at the kit's root, with separate entry files that never import code using `import.meta` or `__dirname`, `pi-roam-plugin` keyword, Roam as an optional peer limited to tested versions, and a separate TypeScript config.
+- [ ] A load test in the kit's checks: `plugin check` passes plugins that then fail to load.
+- [ ] Worker extension with `beforeTool` on **every** tool. Guards run for `read`, `write`, `edit` and `bash`; a reviewed list of harmless tools passes; anything else asks.
+- [ ] Treat as high risk: opening or typing into terminals, installing or switching plugins, writing Roam's own config (such as `mcp.json`), and the `pi-roam` command.
+- [ ] Start one process per guard, in today's order, with the CLI's tool names (`Bash`, not `bash`: otherwise `rm -rf ~` is allowed), validated JSON, a clean environment and `security-sentinel.cjs`. Never run the scripts inside a shared helper: a broken guard then allows.
+- [ ] Load the plugin through a root-owned policy file (`/etc/pi/pi.json` on Linux; confirm the macOS path), so agents cannot switch it off and a broken guard stops new sessions.
 - [ ] Carry every answer through: allow, warning, rewritten arguments, ask, block.
-- [ ] Privacy "ask" parks the call and shows a card in the chat and Inbox; approval covers that exact call once. The CLI keeps its `APPROVED:` flow.
+- [ ] Privacy "ask" parks the call and shows a card in the chat and Inbox; approval covers that exact call once, in that folder and on that machine. A Stop withdraws the question. The CLI keeps its `APPROVED:` flow.
 - [ ] After an approval, check again: arguments, folder, machine and policy may have changed.
 - [ ] Time limits as today (5 seconds per guard, 10 in total). If the helper fails or times out: privacy, scout and destructive block; context-firewall allows.
 - [ ] Command approvals from Roam's `rc-approvals` recipe, unless a reviewed plugin passes the same tests. Rewrite the permission rules by hand: today the last match wins, there the strictest wins.
@@ -21,7 +25,8 @@ Why not extract everything first: the scripts read project policies, follow link
 ## Done when
 - One set of guard cases gives the same verdicts, warnings and rewrites in the CLI and in Roam, apart from listed differences.
 - In Roam: reading a dotenv file asks, deleting the home folder is denied, `git push` asks, `ls` runs. Each is tried directly, from code mode and in a subagent.
+- A broken, removed or switched-off guard never leaves a session running without guards.
 - Restart, refusal, changed arguments and very large inputs never run an unapproved call. The CLI suite still passes.
 
 ## Risk
-Pattern rules prevent accidents; they are not a sandbox.
+Pattern rules prevent accidents; they are not a sandbox. A script that builds its command can pass them, as in the CLI, and another plugin's hook could change a command after the check: install reviewed plugins only.

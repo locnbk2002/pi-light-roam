@@ -37,7 +37,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 | `route_task`, stage policy | Roam adapter | kit | Shared core, new adapter |
 | Privacy, scout, destructive, context-firewall | Roam adapter | kit | Same guard scripts, new adapter |
 | `pi-permission-system` rules | Approval gate | kit | Build from Roam's `rc-approvals` recipe, or adopt a plugin |
-| Model fallback, GPT reserve, Claude rotation | `locbt.models` | roam | Port |
+| Model fallback, GPT reserve | `locbt.models` | roam | Port |
 | Browser bridge | `bscott.browser` on a separate Linux machine | Roam install | Adopt; laptop bridge stays CLI only |
 | Subagent effort judge | Thinking level on spawn | kit | Rubric text |
 | Session titles, `/usage` | Community plugins | Roam install | Adopt |
@@ -48,7 +48,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 
 | Phase | Name | Repository | Depends on | Status |
 |---|---|---|---|---|
-| 1 | [Foundation and spikes](./phase-01-foundation.md) | roam | - | Pending |
+| 1 | [Foundation and spikes](./phase-01-foundation.md) | roam | - | In review |
 | 2 | [Skills, rules and roles for both](./phase-02-skills.md) | kit | 1 | Pending |
 | 3 | [Guards and approvals in Roam](./phase-03-guards.md) | kit | 1 | Pending |
 | 4 | [Workflow routing in Roam](./phase-04-routing.md) | kit | 2, 3 | Pending |
@@ -75,20 +75,23 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 - The `ak-` prefix is removed in `pi-light-kit`, for both environments.
 - Roam agents use a shared, hosted browser shown inside Roam, not each person's local browser.
 - A few people will join, mainly to change and review UI. Nobody is invited before phase 7 is done.
-- Shared projects use your own model accounts, to keep the setup simple.
+- You keep the Claude Max subscription sign-in in Roam, for your own use, knowing the account and billing risk in the [accounts report](../reports/261228-2212-spike-accounts.md). Claude Team is not connected.
+- Each person uses their own model account in their own workspace. In your sessions, other people are Viewers only. (Replaces sharing your accounts.)
 - Other people reach Roam through Cloudflare WARP and sign in with Roam's invite links. No Cloudflare Tunnel or access rule.
 
 ## Decisions needed
 
 | Question | Recommendation |
 |---|---|
+| Root-owned policy file for the guards on the Mac mini? | Yes: without it, a broken or switched-off guard leaves sessions unguarded |
+| Terminal tools for agents? | Off: typed text cannot be checked reliably |
 | Approvals: build our own, or adopt `g335g.approvals`? | Build a small one from Roam's recipe |
-| Claude account rotation in Roam? | Decide after phase 1 shows how two logins and billing behave |
+| Claude account rotation in Roam? | No: one Claude account, with GPT-6.1 Sol as the fallback |
 | Mac mini installs: agent over SSH, or you? | You run reviewed commands |
 | Where does the Linux machine for shared work run? | A small separate Linux server; the Mac mini is short of memory (see phase 6) |
 | Which host name for HTTPS? | A name on your personal domain (WARP stays the company's); Roam's sign-in does not work over plain HTTP |
 
-None of these blocks phase 1.
+The first three are needed before or during phase 3. Phase 1's answers are in [spikes.md](./spikes.md).
 
 ## Mac mini, checked over SSH on 2026-12-28 (read only)
 
