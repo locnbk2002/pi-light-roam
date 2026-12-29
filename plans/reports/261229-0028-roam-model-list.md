@@ -111,3 +111,57 @@ Summary: Pi Roam has an ordered model list per place, editable in Settings and b
 with their reviewer. The kit's Roam text names no model any more.
 Concerns/Blockers: No independent review yet. Only stand-in models were used, and the live Pi needs Roam 1.12 first. New
 sessions still start on the model in Session defaults.
+
+# Review fixes
+
+**Outcome:** all seven findings are fixed as decided, with tests. This section replaces what is said above about matching,
+vendors, the agents' text and rights. Commits: pi-light-roam `8ea59cd`, kit `3d84d06`. Not pushed.
+
+| Finding | Now |
+|---|---|
+| An Editor agent could remove a list | Removing, moving and disabling a list need Admin for agents, Editor for people. Tested with the workspace's real operations; before the fix an Editor agent's remove succeeded |
+| Independence claimed from gateway names | A vendor comes from the model's id only: a brand or a vendor's namespace. Aliases, ARNs and ids that name two vendors are unknown, and unknown is never independent |
+| Raw text in the prompt | Vendor names come only from the plugin's own table. Ids are escaped data. Model and account names are gone from the text |
+| Slow or failing lookup | It has one second, then ends. Readiness never waits for it. Unconfirmed offers give a text that names no model. An empty list asks for nothing |
+| Settings picks rebound by name | A pick stays with its provider id. If that provider is gone, the entry is skipped until someone picks again |
+| Who sees the list | README: everyone who can view the place. Agents are told only models on offer to them |
+| Number of roles | 16, on make, change and file import, with a message |
+
+**The provider is never used as evidence,** although the decision allowed it for providers that serve only their own models.
+In Pi's catalogue even Mistral and MiniMax also serve DeepSeek, and any built-in provider can point at another address.
+Nearly every model of the large vendors has its brand in the id. The few without it, such as `chat-latest` or `k3`, get no
+reviewer.
+
+**Large catalogue:** with 503 models (120 KB) in a real session worker, ten lookups took 2 to 5 ms each.
+
+**What agents see now** (ids shortened):
+
+```text
+- Preferred: {"provider":"a34f…","model":"claude-stand-in","thinking":"high"}
+- Fallback 1: {"provider":"7dcb…","model":"gpt-stand-in","thinking":"medium"} (no level set: judge it yourself)
+- Reviewer of your work: {"provider":"7dcb…","model":"gpt-stand-in","thinking":"medium"} (no level set: judge it yourself; vendor: openai; yours: anthropic)
+```
+
+**Behaviour to know**
+
+- Switching off **Inherit things** at a place no longer hides the list there; Roam does this for every kind protected this
+  way. **Disable here** on the list still works. It is in the README.
+- While offers cannot be confirmed, the section's text changes, so the provider's prompt cache is missed for those requests.
+- If providers take longer than a second to load after a start, the first request may get the "can't be checked" text.
+
+| Check | Result |
+|---|---|
+| `npm test` | 62 of 62 |
+| `npm run test:page` | 6 of 6 |
+| `npm run check` | Passes, with the same export warning |
+| Kit `pnpm test`, typecheck | 290 of 290; clean |
+| Test Pi | The page shows a skipped entry and a model of unknown vendor correctly (`.scratch/model-list/16-unknown-vendor.png`); stopped again |
+
+The "provider removed while another loads" case is tested at the section with a stand-in for Roam's list. The removal alone
+is tested with a real server and worker. The stray `pnpm-lock.yaml` is deleted, and `node_modules` is reinstalled with
+`npm ci`.
+
+Status: DONE
+Summary: All review findings are fixed and tested. Agents below Admin cannot change which list applies through these
+operations, and no review is called independent unless both vendors are known.
+Concerns/Blockers: The fixes themselves have not been reviewed by another model yet.
