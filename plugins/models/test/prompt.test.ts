@@ -38,11 +38,13 @@ describe("the agents' text", () => {
 	});
 
 	it("never takes a gateway's own route for an independent reviewer, whatever its name says", () => {
-		const route = { provider: "p-gate", model: "review-qwen" };
-		const gate = provider("p-gate", "Gate", "Compatible", [route.model]);
-		const text = modelListText({ models: [gpt, route], roles: { tester: route } }, [...rows, gate], gpt.model);
-		assert.match(text, /- Role `tester`: .*no independent review/);
-		assert.match(text, /Reviewer of your work: none/);
+		for (const id of ["review-qwen", "review.qwen", "router.qwen.review"]) {
+			const route = { provider: "p-gate", model: id };
+			const gate = provider("p-gate", "Gate", "Compatible", [id]);
+			const text = modelListText({ models: [gpt, route], roles: { tester: route } }, [...rows, gate], gpt.model);
+			assert.match(text, /- Role `tester`: .*no independent review/, id);
+			assert.match(text, /Reviewer of your work: none/, id);
+		}
 	});
 
 	it("leaves out what is not on offer, and says when nothing is", () => {

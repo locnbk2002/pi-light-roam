@@ -33,6 +33,9 @@ const VENDORS = [
 	readonly namespaces: readonly string[];
 }[];
 
+/** Amazon Bedrock's ids: a region's prefix or none, the vendor, the model ("us.anthropic.claude-…"). */
+const BEDROCK = /^(?:(?:global|us|us-gov|eu|apac|au|jp|ca|in)\.)?([a-z0-9-]+)\.(.+)$/;
+
 /**
  * The vendor of the model with id `model`: the id's name starts with a brand, or a vendor's namespace stands right
  * before it. `undefined`: not known. That includes a brand anywhere else, as in a gateway's own route ("review-qwen"),
@@ -44,10 +47,10 @@ export function vendorOf(model: string): Vendor | undefined {
 	if (id.startsWith("arn:")) return undefined;
 	const path = id.split("/");
 	const last = path.pop() ?? "";
-	// Amazon Bedrock writes the vendor before a dot: "us.anthropic.claude-…". A version's dot follows a digit.
-	const dotted = /^(?:[a-z][a-z-]*\.)+/.exec(last)?.[0] ?? "";
-	const name = last.slice(dotted.length);
-	const namespace = (dotted === "" ? path.at(-1) : dotted.split(".").at(-2))?.replace(/^[~@]/, "");
+	const bedrock = BEDROCK.exec(last);
+	const dotted = VENDORS.some((each) => (each.namespaces as readonly string[]).includes(bedrock?.[1] ?? ""));
+	const name = dotted ? (bedrock?.[2] ?? "") : last;
+	const namespace = (dotted ? bedrock?.[1] : path.at(-1))?.replace(/^[~@]/, "");
 	const words = name.split(/[^a-z0-9]+/);
 	const isBrand = (each: (typeof VENDORS)[number], word: string | undefined) =>
 		word !== undefined &&
