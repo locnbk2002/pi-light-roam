@@ -24,7 +24,7 @@ The user paused because the GPT limit was nearly used up. The two running worker
 | Web search command | `feat/web-search-script`, `-web-search` | Accepted at `f591815`; not yet a Roam tool |
 | Test sandbox | `feat/test-sandbox`, `-test-sandbox` | Done, merged into the guards branch |
 | Guard gate | `feat/roam-guards`, `-roam-guards` | Accepted up to `38c9a77` except three rare plugin-code cases; fixes under way |
-| Approvals | `feat/roam-approvals`, `-roam-approvals` | First version blocked by review at `be7e36f`; fixes under way |
+| Approvals | `feat/roam-approvals`, `-roam-approvals` | Review findings fixed at `5a837e6`; second review still to do |
 
 When work continues:
 1. Send both fixes back to their own GPT-6.2 Sol reviewers.

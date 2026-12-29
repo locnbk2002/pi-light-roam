@@ -7,11 +7,34 @@ allowed by the owner, and there is a tested way to empty all waiting calls befor
 It is not ready to install yet: it still has to be merged with the newer gate on `feat/roam-guards`, which conflicts in
 six files (see "What the merge needs").
 
-- Branch `feat/roam-approvals`, HEAD `be7e36f`, 7 local commits on top of `caf36dc`. Nothing was pushed or merged.
-- `pnpm test` passes: 290 kit tests and 394 for Pi Roam; the 9 browser tests are skipped there and pass when asked for.
+- Branch `feat/roam-approvals`, HEAD `5a837e6`, 13 local commits on top of `caf36dc`. Nothing was pushed or merged.
+- `pnpm test` passes: 290 kit tests and 492 for Pi Roam; the 10 browser tests are skipped there and pass when asked for.
   `pnpm run typecheck` passes.
-- The whole path also worked in the isolated test Pi on port 8810, with the real `pi-roam` program and a real sign-in.
+- The first version (`be7e36f`) also worked in the isolated test Pi on port 8810, with the real `pi-roam` program and a
+  real sign-in. That was not repeated after the review fixes below.
 - **Not tested on macOS.**
+
+## Fixed after the review of `be7e36f`
+
+| Finding | Now |
+|---|---|
+| 1. What the answer is for | An answer names the card's digest, and the server takes it only when that fits the content stored with the request. The task is part of the lookup, and an ended row answers nothing. Other plugins are trusted; the README says so. |
+| 2. Tools outside the wrapper | Nothing changed here: the newer gate covers it. |
+| 3. No reason to ask any more | A call that was asked about runs only through its answer. Otherwise it ends with "make the call again". |
+| 4. Archived after an unused yes | The server notices the archive, and the yes counts for nothing after a restore. Only while the kit is on. |
+| 5. Emptying | The switch is looked at again right before one of the four guarded tools starts. While it is on, the server writes down no new question and gives no answer. `resume` in between voids the result. "CONFIRMED" is gone; see below. |
+| 6. The card | Escapes cannot be mistaken for text, options stand apart, links show where they lead, "Allow once" works only after a long text was opened, and nobody is asked about more than 20,000 characters. |
+| 7. Who sees it | The README says that Viewers read the whole transcript. The kit's own list keeps one short line per call. |
+| 8. Folder | A command is judged from every folder it may run in, and options such as `git -C` and `make -C` count. More than eight possible folders go to the owner. |
+| 9. Unreadable, machine-wide | Both are the owner's now. Local installs are as before. No limit ends the search for what never runs, except for functions that call each other thousands of times: those go to the owner. |
+| 10. File target | The real target is on the card and in the digest. |
+
+The follow-ups are done too: bounded retries, a stable order of reasons, only unsettled rows are searched, rows go 30 days
+after their call ended, `sh -n` as in the CLI, more command cases, and the lifecycle tests. A question lost between
+raising and recording is withdrawn when its session's worker starts.
+
+One old test proved nothing: the forged signal never reached the waiting call. It does now, and the real answer still
+counts afterwards.
 
 ## How it works
 
@@ -35,7 +58,7 @@ request types, so the questions about authority can be added as one more type th
 
 | Question | Who |
 |---|---|
-| Ordinary: writing outside the working folder, throwing away work in Git, comments and pull requests, the network, installing programs, replacing content in documents, boards and widgets | Editors of the session and above |
+| Ordinary: writing outside the working folder, throwing away work in Git, comments and pull requests, the network, `pip install` into a project, replacing content in documents, boards and widgets | Editors of the session and above |
 | High-risk (below) | Only the owner of this Pi |
 
 A Viewer and a Participant can answer nothing. An Editor sees that an owner's question exists, but not its content.
@@ -45,6 +68,7 @@ A Viewer and a Participant can answer nothing. An Editor sees that an owner's qu
 - pushing, merging on the server, releases, publishing and deploying
 - everything that changes Roam itself: plugins, connected servers, settings, sessions and projects, access
 - credentials and dotenv files, administrator rights, and the guards' own files
+- installing for the whole machine, and variables that make another program run (`LD_PRELOAD`, `GIT_SSH_COMMAND`)
 - writes through a repository's API (`gh api -X …`), anything through `ssh`, tools nobody reviewed, and commands whose
   program is only known when they run
 
@@ -82,16 +106,21 @@ The full list is in `hosts/roam/guards/test/rule-cases.ts`, under "Where Pi Roam
 **The hazard is real:** a test shows that switching the kit off while a call waits runs that call, unanswered. The steps
 are in the kit's `README.md`:
 
-1. Stop the agents at work, and their subagents one by one.
-2. `node hosts/roam/approvals/waiting-calls.mjs refuse <data folder>` refuses every call from then on, also waiting and
-   already allowed ones. It stays through restarts and versions.
-3. `… withdraw <data folder>` reads all pages, starts sleeping sessions, withdraws and looks again. Continue only after
-   "CONFIRMED" and exit code 0.
-4. Change the kit and check the guards.
-5. `… resume <data folder>`.
+1. `node hosts/roam/approvals/waiting-calls.mjs refuse <data folder>` refuses every call from then on, through restarts
+   and versions.
+2. Stop the agents at work, and their subagents one by one.
+3. `… withdraw <data folder>`; go on only after "CHECKED" and exit code 0.
+4. Restart Pi Roam with calls still refused.
+5. `… list <data folder>`; again only after "CHECKED".
+6. Change the kit.
+7. After an update, let an agent run `true`: it must be told that every call is refused.
+8. `… resume <data folder>`.
 
-- **Exit codes** of `list` and `withdraw`: 0 when calls are refused and nothing is left, 1 when something is left, 2 when
-  it could not be found out.
+- **"CHECKED" is not a proof.** It says: calls were refused all the time, no call the kit knows of waits, and no session
+  reports an agent at work. Pi Roam offers no way to see a call that was being checked when its session was archived,
+  sessions report late, and programs started earlier may still run. The tool prints this too.
+- **Exit codes** of `list` and `withdraw`: 0 when it found nothing left, 1 when something is left or calls were not
+  refused all the time, 2 when it could not look.
 - **Archived sessions:** a waiting call there cannot be ended with public API. The tool names the session and fails until
   a person restores it.
 - **The switch is in the kit's own data, not a root-only file,** because that file no longer exists. No tool of the agents
@@ -103,8 +132,8 @@ are in the kit's `README.md`:
    answer its own question, or lift the "refuse" switch. Commands that name `pi-roam` or its data folder ask the owner;
    what a script does inside is not seen. Closing this needs a separate user for the agents.
 2. **The rules read text.** They prevent accidents and are no sandbox.
-3. **A long file loses its middle on the card** beyond 20,000 characters, and the card says how much. Any other call that
-   long is refused without asking.
+3. **More questions for the owner.** A folder known only at run time cannot be judged, so common loops such as
+   `for d in */; do (cd "$d" && npm test); done` now ask the owner.
 4. **Questions from one script come eight at a time,** because Roam runs eight of its calls at once. Each needs its own
    answer.
 5. **`waiting-calls.mjs` talks to Roam's socket.** Roam documents the commands but not the format of the messages. If an
@@ -119,7 +148,8 @@ are in the kit's `README.md`:
 
 - keep the newer gate's own checks, and add three things to it: the "refuse everything" check before all others, the
   command rules after the guard scripts, and `approvals.ended` after each call
-- hand `risks` and `path` over with each question
+- hand `risks`, `path` and `target` over with each question, and keep `approvals.unasked` for calls that need nobody
+- look at the refusal before the start of every tool it wraps, not only the four
 - show the names of the things a call mentions (`things` in the newer gate) on the card; today it shows the submitted ids
 - include `hosts/roam/approvals/test` in the sandboxed `test:roam`
 - check that asking fits the newer gate's 5-second limit for looking up an answer
@@ -136,7 +166,9 @@ are in the kit's `README.md`:
   switching the kit off, no other had run. This run found a real mistake: sessions that never ran counted as working and
   would have blocked every update. That is fixed and tested.
 - **Mutation check:** without the comparison, the owner check or the second run of the guards, the tests meant for them
-  fail.
+  fail. For the review fixes, 13 protections were taken out one at a time, and each time the test meant for it failed.
+- **Sandbox:** the Pi Roam tests also ran in the test sandbox: 489 passed and one failed, because it counts calls per
+  second and the machine was overloaded (90 instead of 100). Alone it passed there twice.
 - **Pictures** of the card on desktop and phone: `/home/locbt/code/pi-light-roam/.scratch/approvals/shots/`.
 - **Time:** the new tests add about 40 seconds to `pnpm test`, and the browser tests take 53 seconds when asked for.
 
@@ -152,13 +184,9 @@ are in the kit's `README.md`:
 
 ## Open questions
 
-1. Should an Editor be allowed to answer for installing programs for the whole machine? It is ordinary today, because it
-   was not on your high-risk list.
-2. Should reading commands through `ssh` to one of your machines run without a question again, as in the CLI? Then the
-   kit needs a place for that setting.
+None. Both earlier ones are answered: installing for the whole machine is the owner's, and `ssh` keeps asking.
 
 Status: DONE_WITH_CONCERNS
-Summary: Approvals, owner-only high-risk questions, the CLI's command rules and the tested emptying of waiting calls are
-finished and committed locally, and worked in the isolated test Pi.
-Concerns/Blockers: The merge with the newer gate is still to do; macOS is untested; an agent's script runs as Roam's own
-user and could get itself an owner sign-in.
+Summary: The review's findings on approvals, command rules and emptying are fixed, tested and committed locally.
+Concerns/Blockers: The merge with the newer gate is still to do; macOS is untested; the fixes have not run in the isolated
+test Pi; an agent's script runs as Roam's own user and could get itself an owner sign-in.
