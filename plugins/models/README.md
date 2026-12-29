@@ -57,7 +57,7 @@ In the Pi's `pi.json` (`~/.config/pi/server/<name>/pi.json`):
 }
 ```
 
-- `provider` names one account: its name as Settings shows it, or its id. Upper and lower case do not matter. A
+- `provider` names one account: its name as Settings shows it, in any letter case, or its id, copied exactly. A
   provider's type, such as `anthropic`, matches nothing unless an account is called that.
 - When several accounts on offer have that name, the entry is skipped and Settings says so. Rename one, or pick the model
   in Settings.
