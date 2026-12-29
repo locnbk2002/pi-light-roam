@@ -165,3 +165,24 @@ Status: DONE
 Summary: All review findings are fixed and tested. Agents below Admin cannot change which list applies through these
 operations, and no review is called independent unless both vendors are known.
 Concerns/Blockers: The fixes themselves have not been reviewed by another model yet.
+
+# Exact accounts in the file
+
+The user decided the first open question above: an entry in `pi.json` must name the exact account. This replaces what is
+said above about a provider's type.
+
+- `provider` matches only an account's id or its name as Settings shows it. Case and outer spaces do not matter, as before.
+  A type such as `anthropic` matches nothing, unless an account is called that.
+- If several accounts on offer have the name, the entry is skipped, also when only one of them has the model.
+- Settings gives the reason: no account of that name, with the hint to name it as shown in Settings, or several accounts
+  of that name.
+- Picks made in Settings stay with their provider id, also when another account has the same name.
+
+One consequence: a Global list from the file fits other people only if their accounts have the same names. Otherwise they
+make their own list with **Override here**.
+
+`npm test` 65 of 65, `npm run test:page` 7 of 7, `npm run check` passes with the same export warning. The tests for a type
+alone and for a shared name failed before the change; exact names and pinned ids already worked. Not pushed.
+
+Status: DONE
+Summary: Entries from the file match one exact account or are skipped with a reason in Settings.
