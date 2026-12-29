@@ -25,6 +25,8 @@ Why not extract everything first: the scripts read project policies, follow link
 - [ ] Time limits as today (5 seconds per guard, 10 in total). If the helper fails or times out: privacy, scout and destructive block; context-firewall allows.
 - [ ] Command approvals from Roam's `rc-approvals` recipe, unless a reviewed plugin passes the same tests. Rewrite the permission rules by hand: today the last match wins, there the strictest wins.
 - [ ] Rules need Admin to change. High-risk approvals accept only the owner, enforced on the server, not in prompt text.
+- [ ] The kit's tests run in a sandbox (`scripts/test-sandbox.sh`): the whole machine, home folder included, is read-only and there is no network. Merge it into the guard and approval branches.
+- [ ] First release: agents work only on the machine Pi Roam runs on; other machines are blocked.
 - [ ] Behaviour changes, such as ignoring a protected name that only appears in a regex or heredoc, are a separate change for both environments.
 
 ## Done when
