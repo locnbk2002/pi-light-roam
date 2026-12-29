@@ -25,7 +25,7 @@ Today the sync merges raw upstream files into the kit, has no dry run, and would
 - [x] Support sessions on the Mac mini itself first; on another machine say clearly that the kit is not installed there.
 
 ## Result (2026-12-29)
-Built on local branches and accepted by GPT-6.1 Sol after three review rounds; not released yet. Reports: [sync and rename](../reports/261228-2307-kit-sync-and-rename.md), [link script](../reports/261228-2307-link-skills.md), [wording and maps](../reports/261228-2324-kit-wording-and-maps.md), [trial with real models](../reports/261229-0016-roam-skill-trial.md).
+Built on local branches and accepted by GPT-6.1 Sol after three review rounds; released as kit 0.12.0 and `pi-light` 0.20.0. Reports: [sync and rename](../reports/261228-2307-kit-sync-and-rename.md), [link script](../reports/261228-2307-link-skills.md), [wording and maps](../reports/261228-2324-kit-wording-and-maps.md), [trial with real models](../reports/261229-0016-roam-skill-trial.md).
 - Skills are called with `/skill:plan`; the commands `/plan` and `/brainstorm` are separate and unchanged.
 - Branches: kit `refactor/shared-skill-names`; `pi-light` `refactor/shared-roles` (only after the kit release) and `feat/gpt-6-2-sol` (independent).
 - Left for phase 5: the real link, its update and rollback on macOS, and Roam 1.12.
