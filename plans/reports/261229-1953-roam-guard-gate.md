@@ -10,6 +10,37 @@ the approvals, every "ask" still blocks.
 - The CLI is unchanged: nothing under `extensions/`, `skills/`, `agents/`, `rules/` or `hosts/cli/` was touched.
 - **Not tested on macOS.** Agents work only on the machine Pi Roam runs on; on any other the four tools are blocked.
 
+## Newest round: code that ran without being named
+
+Commit `9e86e6f` on `feat/roam-guards`, local only. Where this differs from the sections below, this holds.
+`pnpm run typecheck` passes. `pnpm test`: 4 sandbox, 290 kit, 140 Pi Roam tests and the policy test pass.
+
+| # | Now | Proof |
+|---|---|---|
+| 1 | While Pi Roam owes an earlier plugin change, only `apply` runs, and its question names what is owed. Every other plugin change is refused, also removing and switching off. Looked at again directly before the run. | Real server: a plugin that did not build, then fixed, then four other changes tried |
+| 2 | The digest for `apply` and a restart holds every folder where Pi Roam looks for plugins, on or off, known or not. A folder that cannot be read blocks; one that does not exist is empty. | Real server: a new plugin in a source whose plugins are all off, added while the question waits |
+| 3 | A repeated restart call only reports. If the server did not start anew since the yes, it is refused and the agent has to ask again. | Real session whose worker is killed between the yes and the restart, with Pi Roam's own tool |
+| 4 | 32 files at a time, one limit of 200,000 for the whole digest, with a message that names the last file. README and comments say that `read` needs no plugin list. | Rule tests |
+
+**Also fixed, found in my own look through:**
+- Any change of a `pi.json` makes Pi Roam try again to install a source from that file that failed. Such a change is refused
+  until that source is installed.
+- A restart does the same for every source that is not installed. Its question names them now.
+- Plugins in a repository folder named by the device policy were taken for Pi Roam's own, so their code was not in the
+  digest.
+- Installing a folder with several plugins named only the folder. It names each plugin now.
+
+**Limits:**
+- If something owed can never be delivered, agents can only run `apply`. A person removes or switches off that plugin.
+- The last look has 5 seconds. 54,000 files took 1.2 to 1.6 s on the busy laptop, against about 1 s before this change. So very
+  large plugin folders can run into the time limit before the file limit.
+- An edit to a plugin that is off also makes a waiting `apply` ask again.
+- A plugin change that a person starts in the instant between the last look and the run can still leave something undone
+  that the agent's call then finishes.
+
+**For the approvals branch:** `gateExtension` also takes `serverStart`, see `worker.ts`. `reasons` for a removal or for
+switching off names no code, but has a `basis` now.
+
 ## Last round: what a yes holds for
 
 | # | Now | Proof |

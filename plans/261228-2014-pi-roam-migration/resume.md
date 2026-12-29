@@ -17,16 +17,17 @@ Installed in the Pi CLI on the laptop (archpad) and the Mac mini; both load 24 k
 2. Phase 3 (guards), below.
 
 ## Phase 3: paused on 29 December
-The user paused because the GPT limit was nearly used up. The two running workers still finish their fixes. Everything after that waits for the user's word. Nothing is pushed.
+The user paused because the GPT limit was nearly used up. Both workers finished their fixes, and the laptop was shut down at the user's request. Everything after that waits for the user's word. Nothing is pushed.
 
 | Part | Branch and worktree of `pi-light-kit` | State |
 |---|---|---|
 | Web search command | `feat/web-search-script`, `-web-search` | Accepted at `f591815`; not yet a Roam tool |
 | Test sandbox | `feat/test-sandbox`, `-test-sandbox` | Done, merged into the guards branch |
-| Guard gate | `feat/roam-guards`, `-roam-guards` | Accepted up to `38c9a77` except three rare plugin-code cases; fixes under way |
+| Guard gate | `feat/roam-guards`, `-roam-guards` | Three rare plugin-code cases fixed at `9e86e6f`; review of `38c9a77..9e86e6f` still to do |
 | Approvals | `feat/roam-approvals`, `-roam-approvals` | Review findings fixed at `5a837e6`; second review still to do |
 
 When work continues:
+0. The merge also needs `serverStart` for `gateExtension`, and the refusal check before every wrapped tool; see both reports.
 1. Send both fixes back to their own GPT-6.2 Sol reviewers.
    - Guards: `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-roam-guards--/2026-12-29T13-47-18-321Z_2ff1ec98-72116e56-95626299-f2cb.jsonl`
    - Approvals: `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-roam-approvals--/2026-12-29T15-51-15-130Z_d0f21f31-3109db30-93126865-56a2.jsonl`
