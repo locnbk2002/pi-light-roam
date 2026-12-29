@@ -11,6 +11,7 @@
 - [ ] Repeat the [skill trial](../reports/261229-0016-roam-skill-trial.md) on Roam 1.12 with the real skills link, including an update and a rollback.
 - [ ] Check web search from a researcher subagent, and what one search costs of the Plus limits (the trial used 55,000 input tokens, partly from long Codex instructions on the Mac mini).
 - [ ] Release the kit **before** the matching `pi-light` change (it removes `advisor` and `counsel` there). Rolling the kit back means rolling `pi-light` back too.
+- [ ] You connect your own Claude Max account and remove the "Anthropic Team" provider.
 - [ ] Install `locbt.models` and set the model list in Settings: Opus 5.6 first, then GPT-6.2 Sol. Set the same first model in Session defaults, because new sessions start from there.
 - [ ] Switch off the agents' terminal tools and prompt templates at Global.
 - [ ] Install the pinned kit, verify the guards on macOS, then link the skills. Codex is already connected there; check that a reviewer subagent runs on GPT-6.2 Sol.

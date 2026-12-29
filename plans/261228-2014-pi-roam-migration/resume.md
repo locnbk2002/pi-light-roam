@@ -14,8 +14,4 @@ Installed in the Pi CLI on the laptop (archpad) and the Mac mini; both load 24 k
 
 ## Next
 1. Kit pull request 15 (AgentKit beta.35 to beta.38) was made with the old names and must not be merged. After `ak login`: dry run with the new script, then a new sync, then close 15.
-2. Phase 3 (guards), when the user says so.
-
-## Waiting for the user
-- Which Claude account in Roam: "Anthropic Team" or their own Max?
-- Must entries in the model list's file name the exact account? Recommended: yes. As built, a vendor name matches any account of it.
+2. Phase 3 (guards) is under way since 2026-12-29: guard gate, then approvals; web search script in parallel.

@@ -50,7 +50,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 |---|---|---|---|---|
 | 1 | [Foundation and spikes](./phase-01-foundation.md) | roam | - | Done |
 | 2 | [Skills, rules and roles for both](./phase-02-skills.md) | kit | 1 | Done; released in kit 0.12.0 |
-| 3 | [Guards and approvals in Roam](./phase-03-guards.md) | kit | 1 | Pending |
+| 3 | [Guards and approvals in Roam](./phase-03-guards.md) | kit | 1 | In progress |
 | 4 | [Workflow routing in Roam](./phase-04-routing.md) | kit | 2, 3 | Pending |
 | 5 | [First release on the Mac mini](./phase-05-first-release.md) | all | 2-4 | Pending |
 | 6 | [Shared Linux machine and browser](./phase-06-shared-browser.md) | Roam install | 5 | Pending |
@@ -80,7 +80,8 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 - Agents' terminal tools are off in Roam; `bash` stays, and people can still open terminals.
 - **Web search:** Codex's own search, through the official `codex` command in `bash` with your ChatGPT sign-in. No Exa or Brave. Tried on the Mac mini on 2026-12-29: one search with its source in 13 seconds.
 - GPT-6.2 Sol is the reviewer and fallback, instead of GPT-6.1 Sol. In Roam this comes from a model list in Settings (`locbt.models`), not from names in code; in the CLI it is `pi-light`'s default and can be replaced in its config file.
-- You keep the Claude Max subscription sign-in in Roam, for your own use, knowing the account and billing risk in the [accounts report](../reports/261228-2212-spike-accounts.md). Claude Team is not connected.
+- You keep the Claude Max subscription sign-in in Roam, for your own use, knowing the account and billing risk in the [accounts report](../reports/261228-2212-spike-accounts.md). Roam uses that Max account; the "Anthropic Team" provider connected there now is replaced by it in phase 5 (you sign in).
+- In a file, every entry of the model list names the exact account; a vendor's name alone matches nothing.
 - Each person uses their own model account in their own workspace. In your sessions, other people are Viewers only. (Replaces sharing your accounts.)
 - Other people reach Roam through Cloudflare WARP and sign in with Roam's invite links. No Cloudflare Tunnel or access rule.
 
