@@ -46,10 +46,10 @@ In the Pi's `pi.json` (`~/.config/pi/server/<name>/pi.json`):
       "value": {
         "models": [
           { "provider": "Anthropic Team", "model": "claude-opus-5-6", "thinking": "high" },
-          { "provider": "openai-codex", "model": "gpt-6.2-sol" }
+          { "provider": "OpenAI Codex", "model": "gpt-6.2-sol" }
         ],
         "roles": {
-          "counsel": { "provider": "openai-codex", "model": "gpt-6.2-sol", "thinking": "high" }
+          "counsel": { "provider": "OpenAI Codex", "model": "gpt-6.2-sol", "thinking": "high" }
         }
       }
     }
@@ -57,8 +57,10 @@ In the Pi's `pi.json` (`~/.config/pi/server/<name>/pi.json`):
 }
 ```
 
-- `provider` is a connected provider's name as Settings shows it, its id, or its type (`anthropic`, `openai-codex`). A
-  type matches any account of it, the nearest place's first.
+- `provider` names one account: its name as Settings shows it, or its id. Upper and lower case do not matter. A
+  provider's type, such as `anthropic`, matches nothing unless an account is called that.
+- When several accounts on offer have that name, the entry is skipped and Settings says so. Rename one, or pick the model
+  in Settings.
 - `thinking` is optional. Without it agents choose the level themselves, starting from `medium`.
 - A list takes 8 models and 16 roles. `pi-roam config check` says why a value was not applied.
 - Pi Roam applies the file when it changes. A later change in Settings stands until then.

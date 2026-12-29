@@ -18,6 +18,10 @@ export const messages = modelsPlugin.messages({
 		moveDown: (model: string) => `Move ${model} down`,
 		remove: (model: string) => `Remove ${model}`,
 		noProvider: (provider: string) => `Skipped: no model provider "${provider}" is on offer here.`,
+		noName: (name: string) =>
+			`Skipped: no account here is called "${name}". An entry from the file must name the account as shown in Settings.`,
+		sharedName: (name: string) =>
+			`Skipped: several accounts here are called "${name}". Rename one of them, or pick the model here.`,
 		noModel: (provider: string) => `Skipped: "${provider}" does not offer this model.`,
 		reviewedBy: (model: string, account: string) => `Its work is reviewed by ${model} (${account}).`,
 		notReviewed: "No model in this list is known to be from another vendor, so its work has no reviewer here.",

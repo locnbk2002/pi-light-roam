@@ -19,15 +19,29 @@ function found(entry: ModelEntry) {
 }
 
 describe("a provider named in the file", () => {
-	it("is found by id, then by its name, then as any account of its type, the nearest first", () => {
-		const model = "claude-opus-5-6";
+	const model = "claude-opus-5-6";
+
+	it("is the account with that id or that name, however its case and outer spaces are written", () => {
 		assert.equal(found({ provider: "p-far", model }), "p-far/claude-opus-5-6");
-		assert.equal(found({ provider: "anthropic team", model }), "p-team/claude-opus-5-6");
-		assert.equal(found({ provider: "Anthropic", model }), "p-far/claude-opus-5-6");
-		assert.equal(found({ provider: "openai-codex", model: "gpt-6.2-sol" }), "p-codex/gpt-6.2-sol");
-		const mine = [provider("p-one", "Work", "Anthropic", [model]), provider("p-two", "Mine", "Anthropic", [model])];
-		const offer = offerOf({ provider: "anthropic", model }, mine);
-		assert.equal(offer.kind === "offered" && offer.model.choice.provider, "p-two");
+		assert.equal(found({ provider: "Anthropic Team", model }), "p-team/claude-opus-5-6");
+		assert.equal(found({ provider: " anthropic team ", model }), "p-team/claude-opus-5-6");
+	});
+
+	it("is no account when the entry gives only its type or built-in name", () => {
+		const mine = [provider("p-one", "Work", "OpenAI Codex", ["gpt-6.2-sol"])];
+		for (const type of ["openai-codex", "OpenAI Codex"])
+			assert.deepEqual(offerOf({ provider: type, model: "gpt-6.2-sol" }, mine), { kind: "no-name", provider: type });
+		// Unless an account is really called that.
+		assert.equal(found({ provider: "anthropic", model }), "p-far/claude-opus-5-6");
+	});
+
+	it("is not guessed when several accounts have the name, also when only one has the model", () => {
+		const twins = [provider("p-one", "Work", "Anthropic", [model]), provider("p-two", "work", "Anthropic", ["claude-old"])];
+		const entry = { provider: "Work", model };
+		assert.deepEqual(offerOf(entry, twins), { kind: "shared-name", provider: "Work" });
+		assert.deepEqual(onOffer([entry], twins), []);
+		const byId = offerOf({ provider: "p-one", model }, twins);
+		assert.equal(byId.kind === "offered" && byId.model.choice.provider, "p-one");
 	});
 });
 
@@ -37,6 +51,9 @@ describe("a provider picked in Settings", () => {
 		assert.deepEqual(offerOf(entry, rows), { kind: "no-provider", provider: "Anthropic Team" });
 		assert.equal(found({ ...entry, provider: "p-team", account: "Renamed since" }), "p-team/claude-opus-5-6");
 		assert.equal(found({ ...entry, provider: "Anthropic Team" }), "no-provider");
+		const twins = [provider("p-one", "Work", "Anthropic", ["m"]), provider("p-two", "Work", "Anthropic", ["m"])];
+		const offer = offerOf({ provider: "p-one", account: "Work", model: "m" }, twins);
+		assert.equal(offer.kind === "offered" && offer.model.choice.provider, "p-one");
 	});
 });
 

@@ -67,6 +67,11 @@ it("keeps what is not on offer and says why it is skipped", async () => {
 	await showing("1. Preferred claude-test", "2. Fallback gpt-old");
 });
 
+it("says how an entry from the file must name its account", async () => {
+	const page = await listPage([{ provider: "compatible", model: "claude-test" }]);
+	await page.screen.findByText(/^Skipped: no account here is called "compatible"\. .* as shown in Settings\.$/);
+});
+
 it("refuses a model that is in the list already", async () => {
 	const page = await listPage([CLAUDE]);
 	const add = await page.screen.findByRole("region", { name: "Add a model" });

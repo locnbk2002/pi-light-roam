@@ -170,6 +170,14 @@ function Roles({
 	);
 }
 
+/** Why an entry is skipped, by the message that says so. */
+const SKIPPED = {
+	"no-provider": "noProvider",
+	"no-name": "noName",
+	"shared-name": "sharedName",
+	"no-model": "noModel",
+} as const;
+
 /** One entry: its heading with its buttons, Pi Roam's picker, why it is skipped, and `note` while it is on offer. */
 function Model({
 	heading,
@@ -220,7 +228,7 @@ function Model({
 			{offer === undefined ? null : offer.kind === "offered" ? (
 				note
 			) : (
-				<ErrorLine text={t(offer.kind === "no-provider" ? "noProvider" : "noModel", offer.provider)} />
+				<ErrorLine text={t(SKIPPED[offer.kind], offer.provider)} />
 			)}
 		</section>
 	);

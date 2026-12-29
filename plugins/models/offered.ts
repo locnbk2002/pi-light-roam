@@ -2,7 +2,7 @@
 // skipped. Used by the prompt section and by the Settings page, so both say the same. Pure.
 
 import { THINKING_LEVELS, type ModelChoice, type ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
-import { BUILT_IN_PROVIDERS, type ModelInfo, type ProviderRows } from "@earendil-works/pi-roam/v1/providers";
+import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import type { ModelEntry } from "./contract.ts";
 import { differentVendors, type Vendor, vendorOf } from "./vendor.ts";
 
@@ -21,22 +21,31 @@ export type OfferedModel = {
 	readonly vendor: Vendor | undefined;
 };
 
-/** An entry on offer, or why not: no such provider here, or the provider lacks the model. */
+/**
+ * An entry on offer, or why it is skipped: the provider picked in Settings is gone; no account has the name the file
+ * gives, or several have it; or the provider lacks the model.
+ */
 export type EntryOffer =
 	| { readonly kind: "offered"; readonly model: OfferedModel }
-	| { readonly kind: "no-provider"; readonly provider: string }
-	| { readonly kind: "no-model"; readonly provider: string };
+	| { readonly kind: "no-provider" | "no-name" | "shared-name" | "no-model"; readonly provider: string };
 
-/** Entry `entry` among `rows` (Pi Roam's list for some agents, nearest provider last). */
+/**
+ * Entry `entry` among `rows` (Pi Roam's list for some agents). One picked in Settings (it has an `account`) is the
+ * provider with that id and no other. One from the file names an account by its id or its name here, never by its type,
+ * and isn't guessed when several have that name.
+ */
 export function offerOf(entry: ModelEntry, rows: readonly ProviderRows[]): EntryOffer {
-	const providers = matching(entry, rows);
-	const nearest = providers.at(-1);
-	if (nearest === undefined) return { kind: "no-provider", provider: entry.account ?? entry.provider };
-	for (const row of providers.toReversed()) {
-		const info = row.models.find(({ model }) => model === entry.model);
-		if (info !== undefined) return { kind: "offered", model: offered(row, info, entry.thinking) };
-	}
-	return { kind: "no-model", provider: nearest.name };
+	const { provider, account } = entry;
+	const byId = rows.find((row) => row.provider === provider);
+	if (byId === undefined && account !== undefined) return { kind: "no-provider", provider: account };
+	const named = byId === undefined ? rows.filter((row) => folded(row.name) === folded(provider)) : [byId];
+	const [row] = named;
+	if (row === undefined) return { kind: "no-name", provider };
+	if (named.length > 1) return { kind: "shared-name", provider };
+	const info = row.models.find(({ model }) => model === entry.model);
+	return info === undefined
+		? { kind: "no-model", provider: row.name }
+		: { kind: "offered", model: offered(row, info, entry.thinking) };
 }
 
 /** The models of `entries` on offer among `rows`, in order, each once. */
@@ -61,26 +70,6 @@ export function reviewerFor(
 /** Whether two choices name one model of one provider. */
 function sameModel(a: ModelChoice, b: ModelChoice): boolean {
 	return a.provider === b.provider && a.model === b.model;
-}
-
-/**
- * The rows `entry` names. One picked in Settings (it has an `account`) is the provider with that id and no other. One
- * from the file goes by the most exact match there is: a provider's id; its name here; its own name or type, which
- * every account of it shares.
- */
-function matching({ provider, account }: ModelEntry, rows: readonly ProviderRows[]): readonly ProviderRows[] {
-	const byId = rows.filter((row) => row.provider === provider);
-	if (byId.length > 0 || account !== undefined) return byId;
-	const named = rows.filter((row) => folded(row.name) === folded(provider));
-	if (named.length > 0) return named;
-	return rows.filter(({ providerName }) =>
-		[providerName, providerType(providerName)].some((name) => name !== undefined && folded(name) === folded(provider)),
-	);
-}
-
-/** The type (`openai-codex`) of the provider Pi Roam calls `providerName` ("OpenAI Codex"). */
-function providerType(providerName: string): string | undefined {
-	return BUILT_IN_PROVIDERS.find(({ name }) => name === providerName)?.providerType;
 }
 
 /** A provider's name as names are compared. */
