@@ -11,7 +11,7 @@ Roam's `onRunEnd` hook only observes: it is not awaited and does not run again a
 - [ ] Never continue if the failed attempt already produced output or called a tool, as in the CLI.
 - [ ] Limited attempts; a newer model choice or a Stop by you always wins; conversations do not affect each other.
 - [ ] Decide what a failed subagent does: retry, or report to its parent.
-- [ ] Ordered list, default Opus 5.6 then GPT-6.2 Sol; a notice in the chat at each switch.
+- [ ] Use the order of the existing [model list](../reports/261229-0028-roam-model-list.md) (`locbt.models`), without built-in models; a notice in the chat at each switch.
 - [ ] Port the 20% GPT reserve with its tests, using phase 8's usage data.
 
 ## Done when
