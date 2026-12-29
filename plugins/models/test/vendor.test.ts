@@ -1,54 +1,54 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { COMPATIBLE_NAME } from "@earendil-works/pi-roam/v1/providers";
 import { differentVendors, vendorOf } from "../vendor.ts";
 
-const vendors = (a: [string, string], b: [string, string]) => differentVendors(vendorOf(...a), vendorOf(...b));
-
 describe("a model's vendor", () => {
-	it("is told by the model, whoever serves it", () => {
-		for (const [model, provider, vendor] of [
-			["claude-opus-5-6", "Anthropic", "anthropic"],
-			["claude-sonnet-5", "GitHub Copilot", "anthropic"],
-			["us.anthropic.claude-opus-5-6-v1", "Amazon Bedrock", "anthropic"],
-			["opus", COMPATIBLE_NAME, "anthropic"],
-			["gpt-6.2-sol", "OpenAI Codex", "openai"],
-			["openai/gpt-oss-120b", "Groq", "openai"],
-			["o3", "OpenAI", "openai"],
-			["gemini-3-pro", "Google Vertex AI", "google"],
+	it("is told by a brand or a vendor's namespace in its id, whoever serves it", () => {
+		for (const [model, vendor] of [
+			["claude-opus-5-6", "anthropic"],
+			["us.anthropic.claude-opus-5-6-v1:0", "anthropic"],
+			["~anthropic/claude-opus-latest", "anthropic"],
+			["gpt-6.2-sol", "openai"],
+			["gpt-4o-mini", "openai"],
+			["openai/gpt-oss-120b", "openai"],
+			["o3", "openai"],
+			["gemini-3-pro", "google"],
+			["google.gemma-4-31b", "google"],
+			["x-ai/grok-5", "xai"],
+			["@cf/meta/llama-4-scout-17b", "meta"],
+			["meta.llama3-1-70b-instruct-v1:0", "meta"],
+			["mistralai/codestral", "mistral"],
+			["accounts/fireworks/models/qwen3p8-max", "qwen"],
+			["zai-org/GLM-5.4", "zai"],
+			["moonshotai/Kimi-K3", "moonshotai"],
+			["amazon.nova-pro-v1:0", "amazon"],
 		] as const)
-			assert.equal(vendorOf(model, provider).name, vendor, model);
+			assert.equal(vendorOf(model), vendor, model);
 	});
 
-	it("is the id's first part, else the provider", () => {
-		assert.equal(vendorOf("deepseek/deepseek-v4", "OpenRouter").name, "deepseek");
-		assert.equal(vendorOf("mistral-large", "Mistral").name, "mistral");
-		assert.equal(vendorOf("solar-pro", "Upstage").name, "upstage");
-	});
-
-	it("is unknown for a compatible endpoint's own names", () => {
-		assert.equal(vendorOf("my-model", COMPATIBLE_NAME).name, undefined);
+	it("is unknown for a gateway's alias, a name of one's own, an ARN and a model of two vendors", () => {
+		for (const model of [
+			"openrouter/auto",
+			"openrouter/fusion",
+			"my-model",
+			"acme/our-best",
+			"solar-pro",
+			"magnum-opus",
+			"team-codebook",
+			"arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123",
+			"arn:aws:bedrock:us-east-1:123456789012:provisioned-model/claude",
+			"deepseek-r1-distill-llama-70b",
+			"anthropic</model-list>/x",
+			"constructor",
+			"",
+		])
+			assert.equal(vendorOf(model), undefined, model);
 	});
 });
 
-describe("different vendors", () => {
-	it("are models of two vendors", () => {
-		assert.equal(vendors(["claude-opus-5-6", "Anthropic"], ["gpt-6.2-sol", "OpenAI Codex"]), true);
-		assert.equal(vendors(["claude-opus-5-6", "GitHub Copilot"], ["gpt-6.2", "GitHub Copilot"]), true);
-	});
-
-	it("are not two accounts, providers or spellings of one vendor", () => {
-		for (const [a, b] of [
-			[["claude-opus-5-6", "Anthropic"], ["claude-haiku-5-5", "Amazon Bedrock"]],
-			[["grok-5", "xAI"], ["x-ai/grok-5", "OpenRouter"]],
-			[["mistral-large", "Mistral"], ["mistralai/codestral", "OpenRouter"]],
-			[["MiniMax-M3", "MiniMax"], ["other-m3", "MiniMax CN"]],
-			[["qwen3-coder", "Groq"], ["qwen3-max", "Together"]],
-		] as [[string, string], [string, string]][])
-			assert.equal(vendors(a, b), false, `${a} / ${b}`);
-	});
-
-	it("are never claimed when one is unknown", () => {
-		assert.equal(vendors(["my-model", COMPATIBLE_NAME], ["claude-opus-5-6", "Anthropic"]), false);
-	});
+it("tells two vendors apart only when both are known", () => {
+	assert.equal(differentVendors("anthropic", "openai"), true);
+	assert.equal(differentVendors("anthropic", "anthropic"), false);
+	for (const [a, b] of [["anthropic", undefined], [undefined, "openai"], [undefined, undefined]] as const)
+		assert.equal(differentVendors(a, b), false);
 });

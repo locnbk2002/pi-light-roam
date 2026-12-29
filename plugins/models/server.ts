@@ -154,6 +154,8 @@ function problemMessage(problem: ListProblem): MessageData {
 			return messages.message("duplicate", problem.model);
 		case "full":
 			return messages.message("full", problem.max);
+		case "roles-full":
+			return messages.message("rolesFull", problem.max);
 		case "role":
 			return messages.message("badRole", problem.role);
 	}

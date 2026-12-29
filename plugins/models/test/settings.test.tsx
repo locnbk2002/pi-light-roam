@@ -6,14 +6,15 @@ import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { useThing } from "@earendil-works/pi-roam/v1/web";
 import { waitFor, within } from "@testing-library/dom";
-import { type ModelEntry, type ModelListId, ModelListKind } from "../contract.ts";
+import { MAX_ROLES, type ModelEntry, type ModelListId, ModelListKind, type RoleModels } from "../contract.ts";
 import { LIST_READ, ModelListSettings } from "../settings.tsx";
 import { connectProviders } from "./settings.node.ts";
 
 const CLAUDE: ModelEntry = { provider: "studio", model: "claude-test", thinking: "high" };
 // Named as in a file, without a level.
 const GPT: ModelEntry = { provider: "workshop", model: "gpt-test" };
-const GONE: ModelEntry = { provider: "01a2-gone", account: "Old account", model: "gone-1" };
+// Picked in Settings; another provider has its name now.
+const GONE: ModelEntry = { provider: "01a2-gone", account: "studio", model: "claude-test" };
 
 function Part({ list, workspace }: { readonly list: ModelListId; readonly workspace: WorkspaceId }) {
 	const hold = useThing(ModelListKind, workspace, list, LIST_READ);
@@ -25,10 +26,10 @@ function Part({ list, workspace }: { readonly list: ModelListId; readonly worksp
 }
 
 /** A page with a list of `models` in Team, shown to a person with role `as`. */
-async function listPage(models: ModelEntry[], as: "editor" | "viewer" = "editor") {
+async function listPage(models: ModelEntry[], as: "editor" | "viewer" = "editor", roles: RoleModels = {}) {
 	await connectProviders();
 	const page = await componentPage({ as });
-	const list = await page.make(ModelListKind, { name: "Models", input: { models, roles: {} } });
+	const list = await page.make(ModelListKind, { name: "Models", input: { models, roles } });
 	page.render(<Part list={list} workspace={page.team} />);
 	return page;
 }
@@ -60,10 +61,10 @@ it("adds, moves and removes models, each saved at once", async () => {
 });
 
 it("keeps what is not on offer and says why it is skipped", async () => {
-	const page = await listPage([GONE, { ...GPT, model: "gpt-old" }, CLAUDE]);
-	await page.screen.findByText('Skipped: no model provider "Old account" is on offer here.');
+	const page = await listPage([GONE, { ...GPT, model: "gpt-old" }]);
+	await page.screen.findByText('Skipped: no model provider "studio" is on offer here.');
 	await page.screen.findByText('Skipped: "workshop" does not offer this model.');
-	await showing("1. Preferred gone-1", "2. Fallback gpt-old", "3. Fallback claude-test");
+	await showing("1. Preferred claude-test", "2. Fallback gpt-old");
 });
 
 it("refuses a model that is in the list already", async () => {
@@ -87,6 +88,13 @@ it("gives a role a model of its own", async () => {
 	await page.user.click(await within(roles).findByRole("combobox", { name: "Model" }));
 	await page.user.click(await page.screen.findByRole("option", { name: /GPT Test/ }));
 	await showing("1. Preferred claude-test", "counsel gpt-test");
+});
+
+it("offers no further role once the list has all it takes", async () => {
+	const roles = Object.fromEntries(Array.from({ length: MAX_ROLES }, (_, at) => [`role-${at}`, CLAUDE]));
+	const page = await listPage([], "editor", roles);
+	await page.screen.findByText(`The list takes models for ${MAX_ROLES} roles at most.`);
+	assert.ok(page.screen.queryByRole("textbox", { name: "Role name" }) === null);
 });
 
 it("shows a reader the list with nothing to press", async () => {

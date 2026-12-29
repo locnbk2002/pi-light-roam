@@ -1,26 +1,25 @@
 // The agents' text about the model list. It depends only on the list, on what is on offer and on the running model, so
-// it stays the same, and the provider's prompt cache with it, until one of them changes. Pure.
+// it stays the same, and the provider's prompt cache with it, until one of them changes. What comes from outside (a
+// provider's id, a model's id) is there only as escaped data, a vendor only by this plugin's own name for it, and people's
+// names for providers not at all. Pure.
 
 import type { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import type { ModelListValue } from "./contract.ts";
-import { type OfferedModel, offerOf, onOffer, reviewerFor, vendorAmong } from "./offered.ts";
-import { differentVendors, type Vendor } from "./vendor.ts";
+import { type OfferedModel, offerOf, onOffer, reviewerFor } from "./offered.ts";
+import { differentVendors, type Vendor, vendorOf } from "./vendor.ts";
 
 /** The section's key, and its tag in the prompt. The kit's text for Pi Roam refers to it by this name. */
 export const SECTION = "model-list";
 
-/** The model a request runs on. */
-export type RunningModel = { readonly provider: string; readonly model: string };
-
 const LOOK = "`pi__providers__model_provider__models({})`";
 
-/** The section for an agent running on `running`, with `list` in effect and `rows` on offer to it. */
+/** The text for an agent running on model `running`, with `list` in effect and `rows` on offer to it. */
 export function modelListText(
 	{ models, roles }: ModelListValue,
 	rows: readonly ProviderRows[],
-	running: RunningModel | undefined,
+	running: string | undefined,
 ): string {
-	const author = vendorAmong(rows, running?.provider ?? "", running?.model ?? "");
+	const author = vendorOf(running ?? "");
 	const usable = onOffer(models, rows);
 	const forRoles = Object.entries(roles).flatMap(([role, entry]) => {
 		const offer = offerOf(entry, rows);
@@ -28,46 +27,58 @@ export function modelListText(
 	});
 	const lines = [
 		...usable.map((model, at) => `- ${at === 0 ? "Preferred" : `Fallback ${at}`}: ${shown(model)}`),
-		...forRoles.map(({ role, model }) => `- Role \`${role}\`: ${shown(model)}${independence(author, model)}`),
+		...forRoles.map(
+			({ role, model }) =>
+				`- Role \`${role}\`: ${shown(model, differentVendors(author, model.vendor) ? undefined : "no independent review of your work")}`,
+		),
 	];
 	const intro =
 		lines.length > 0
 			? "The models a person chose for this place. Pass a value below as `model` to `pi__subagents__tools__spawn`."
-			: models.length > 0
-				? `None of the models a person chose for this place is on offer to you. Choose from ${LOOK}.`
-				: `No model list is set for this place. Choose a subagent's model from ${LOOK}.`;
+			: `None of the models a person chose for this place is on offer to you. Choose from ${LOOK}.`;
+	const reviewer = reviewerFor(author, usable);
+	const review =
+		reviewer === undefined
+			? noReviewer(author)
+			: `- Reviewer of your work: ${shown(reviewer, `vendor: ${reviewer.vendor}; yours: ${author}`)}`;
 	const limits =
 		usable.length > 1
 			? ["Nothing switches models by itself: when a subagent's model is at its limit or fails, start it with the next one."]
 			: [];
-	return [intro, ...lines, reviewer(author, usable), ...limits].join("\n");
+	return [intro, ...lines, review, ...limits].join("\n");
 }
 
-/** Who reviews the work of a model by `author`. */
-function reviewer(author: Vendor, usable: readonly OfferedModel[]): string {
-	const model = reviewerFor(author, usable);
-	const you = author.name === undefined ? "the vendor of your model is unknown" : `yours is ${author.name}`;
-	if (model !== undefined) return `- Reviewer of your work: ${shown(model)}. Vendor: ${model.vendor.name}; ${you}.`;
-	const none = usable.length > 0 ? "none in the list is known to be another vendor's" : "none is set";
+/** The text where no list is set, for an agent running on model `running`. */
+export function emptyListText(running: string | undefined): string {
+	return `No model list is set for this place. Choose a subagent's model from ${LOOK}.\n${noReviewer(vendorOf(running ?? ""))}`;
+}
+
+/** The text while the list or what is on offer can't be read: no value, because an old one may be gone. */
+export function uncheckedListText(running: string | undefined): string {
 	return (
-		`- Reviewer of your work: ${none} (${you}). Pick a model of another vendor from ${LOOK} and name it in your ` +
-		"report. If there is none, say that the review is not independent."
+		"The model list of this place can't be checked right now. Don't reuse a value from an earlier version of this " +
+		`text: look models up with ${LOOK}.\n${noReviewer(vendorOf(running ?? ""))}`
 	);
 }
 
-/** That a role's model can't review independently, where that is so. */
-function independence(author: Vendor, { vendor }: OfferedModel): string {
-	return differentVendors(author, vendor) ? "" : ". Not known to be another vendor's than yours: no independent review";
+/** What an agent does whose work no model here is known to review independently. */
+function noReviewer(author: Vendor | undefined): string {
+	return author === undefined
+		? "- Reviewer of your work: none (your model's vendor is unknown). Say in your report that a review is not independent."
+		: `- Reviewer of your work: none known to be another vendor's (yours: ${author}). Take a model from ${LOOK} only if its id ` +
+				"clearly names another vendor, and name it in your report. Otherwise say that the review is not independent.";
 }
 
-/** A model as the spawn tool takes it, with its names for the reader (people's texts, so quoted). */
-function shown({ choice, levelSet, name, account }: OfferedModel): string {
-	const { provider, model, thinking } = choice;
-	const level = levelSet ? "" : "; no level set: judge it yourself";
-	return `${quoted({ provider, model, thinking })} (${quoted(name)} from ${quoted(account)}${level})`;
+/** A model as the spawn tool takes it, with what there is to say about it. */
+function shown({ choice: { provider, model, thinking }, levelSet }: OfferedModel, note?: string): string {
+	const notes = [levelSet ? undefined : "no level set: judge it yourself", note].filter((each) => each !== undefined);
+	return `${quoted({ provider, model, thinking })}${notes.length === 0 ? "" : ` (${notes.join("; ")})`}`;
 }
 
-/** `value` as JSON that can't close the section's tag. */
-function quoted(value: unknown): string {
-	return JSON.stringify(value).replaceAll("<", "\\u003c");
+/** `value` as JSON of plain characters that neither closes the section's tag nor ends a line or a code span. */
+function quoted(value: object): string {
+	return JSON.stringify(value).replace(
+		/[^\x20-\x7e]|[<>`]/g,
+		(each) => `\\u${each.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
 }

@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { type ReactNode, useState } from "react";
-import { MAX_MODELS, type ModelEntry, type ModelListValue, type RoleModels } from "./contract.ts";
+import { MAX_MODELS, MAX_ROLES, type ModelEntry, type ModelListValue, type RoleModels } from "./contract.ts";
 import { isRoleName, modelsProblem, moved, withoutRole } from "./list.ts";
 import { messages } from "./messages.ts";
 import { DEFAULT_THINKING, offerOf, onOffer, reviewerFor } from "./offered.ts";
@@ -139,7 +139,9 @@ function Roles({
 					)}
 				</Model>
 			))}
-			{onRoles === undefined ? null : (
+			{onRoles === undefined ? null : entries.length >= MAX_ROLES ? (
+				<RowNote>{t("rolesFull", MAX_ROLES)}</RowNote>
+			) : (
 				<>
 					<RowNote>{t("addRole")}</RowNote>
 					<RowList>
@@ -281,8 +283,7 @@ function Act({
 	);
 }
 
-/** A pick as an entry, with the provider's name for when it is gone. */
+/** A pick as an entry: that provider and no other, with its name for when it is gone. */
 function entryOf(choice: ModelChoice, rows: readonly ProviderRows[] | undefined): ModelEntry {
-	const account = rows?.find(({ provider }) => provider === choice.provider)?.name;
-	return { ...choice, ...(account === undefined || account === "" ? {} : { account }) };
+	return { ...choice, account: rows?.find(({ provider }) => provider === choice.provider)?.name || choice.provider };
 }

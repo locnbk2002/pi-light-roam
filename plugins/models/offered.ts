@@ -2,9 +2,9 @@
 // skipped. Used by the prompt section and by the Settings page, so both say the same. Pure.
 
 import { THINKING_LEVELS, type ModelChoice, type ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
-import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
+import { BUILT_IN_PROVIDERS, type ModelInfo, type ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import type { ModelEntry } from "./contract.ts";
-import { differentVendors, providerType, type Vendor, vendorOf } from "./vendor.ts";
+import { differentVendors, type Vendor, vendorOf } from "./vendor.ts";
 
 /** The level of an entry that names none: Pi Roam's own for a new choice. */
 export const DEFAULT_THINKING: ThinkingLevel = "medium";
@@ -18,7 +18,7 @@ export type OfferedModel = {
 	readonly levelSet: boolean;
 	readonly name: string;
 	readonly account: string;
-	readonly vendor: Vendor;
+	readonly vendor: Vendor | undefined;
 };
 
 /** An entry on offer, or why not: no such provider here, or the provider lacks the model. */
@@ -50,14 +50,11 @@ export function onOffer(entries: readonly ModelEntry[], rows: readonly ProviderR
 	return models;
 }
 
-/** The vendor of model `model` of provider `provider`, as `rows` tell it. */
-export function vendorAmong(rows: readonly ProviderRows[], provider: string, model: string): Vendor {
-	const row = rows.find((each) => each.provider === provider);
-	return row === undefined ? { name: undefined, word: "" } : vendorOf(model, row.providerName);
-}
-
 /** The model of `models` that reviews work of a model by `author`: the first known to be another vendor's. */
-export function reviewerFor(author: Vendor, models: readonly OfferedModel[]): OfferedModel | undefined {
+export function reviewerFor(
+	author: Vendor | undefined,
+	models: readonly OfferedModel[],
+): OfferedModel | undefined {
 	return models.find(({ vendor }) => differentVendors(author, vendor));
 }
 
@@ -67,19 +64,23 @@ function sameModel(a: ModelChoice, b: ModelChoice): boolean {
 }
 
 /**
- * The rows `entry` names, by the most exact match there is: the provider's id; the name of the account saved with it;
- * a provider's name here; its own name or type, which every account of it shares.
+ * The rows `entry` names. One picked in Settings (it has an `account`) is the provider with that id and no other. One
+ * from the file goes by the most exact match there is: a provider's id; its name here; its own name or type, which
+ * every account of it shares.
  */
 function matching({ provider, account }: ModelEntry, rows: readonly ProviderRows[]): readonly ProviderRows[] {
-	const byName = (name: string) => rows.filter((row) => folded(row.name) === folded(name));
 	const byId = rows.filter((row) => row.provider === provider);
-	if (byId.length > 0) return byId;
-	if (account !== undefined) return byName(account);
-	const named = byName(provider);
+	if (byId.length > 0 || account !== undefined) return byId;
+	const named = rows.filter((row) => folded(row.name) === folded(provider));
 	if (named.length > 0) return named;
 	return rows.filter(({ providerName }) =>
 		[providerName, providerType(providerName)].some((name) => name !== undefined && folded(name) === folded(provider)),
 	);
+}
+
+/** The type (`openai-codex`) of the provider Pi Roam calls `providerName` ("OpenAI Codex"). */
+function providerType(providerName: string): string | undefined {
+	return BUILT_IN_PROVIDERS.find(({ name }) => name === providerName)?.providerType;
 }
 
 /** A provider's name as names are compared. */
@@ -95,7 +96,7 @@ function offered(row: ProviderRows, info: ModelInfo, thinking: ThinkingLevel | u
 		levelSet: thinking !== undefined,
 		name: info.name,
 		account: row.name,
-		vendor: vendorOf(info.model, row.providerName),
+		vendor: vendorOf(info.model),
 	};
 }
 

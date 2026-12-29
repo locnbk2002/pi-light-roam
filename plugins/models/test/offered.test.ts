@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ModelEntry } from "../contract.ts";
-import { offerOf, onOffer, reviewerFor, vendorAmong } from "../offered.ts";
+import { offerOf, onOffer, reviewerFor } from "../offered.ts";
+import type { Vendor } from "../vendor.ts";
 import { provider } from "./rows.ts";
 
 // As Pi Roam lists them: the nearest place's last.
@@ -17,7 +18,7 @@ function found(entry: ModelEntry) {
 	return offer.kind === "offered" ? `${offer.model.choice.provider}/${offer.model.choice.model}` : offer.kind;
 }
 
-describe("an entry's provider", () => {
+describe("a provider named in the file", () => {
 	it("is found by id, then by its name, then as any account of its type, the nearest first", () => {
 		const model = "claude-opus-5-6";
 		assert.equal(found({ provider: "p-far", model }), "p-far/claude-opus-5-6");
@@ -28,11 +29,14 @@ describe("an entry's provider", () => {
 		const offer = offerOf({ provider: "anthropic", model }, mine);
 		assert.equal(offer.kind === "offered" && offer.model.choice.provider, "p-two");
 	});
+});
 
-	it("connected again under its saved name is found, and never replaced by another account", () => {
-		const entry = { provider: "p-gone", model: "claude-opus-5-6" };
-		assert.equal(found({ ...entry, account: "Anthropic Team" }), "p-team/claude-opus-5-6");
-		assert.equal(found({ ...entry, account: "Anthropic Max" }), "no-provider");
+describe("a provider picked in Settings", () => {
+	it("is only ever that one, also when another has its name now", () => {
+		const entry = { provider: "p-gone", account: "Anthropic Team", model: "claude-opus-5-6" };
+		assert.deepEqual(offerOf(entry, rows), { kind: "no-provider", provider: "Anthropic Team" });
+		assert.equal(found({ ...entry, provider: "p-team", account: "Renamed since" }), "p-team/claude-opus-5-6");
+		assert.equal(found({ ...entry, provider: "Anthropic Team" }), "no-provider");
 	});
 });
 
@@ -72,23 +76,25 @@ it("runs at the entry's level, or the nearest the model has", () => {
 });
 
 describe("the reviewer", () => {
-	const models = onOffer(
-		[
-			{ provider: "p-team", model: "claude-opus-5-6" },
-			{ provider: "p-far", model: "claude-old" },
-			{ provider: "p-codex", model: "gpt-6.2-sol" },
-		],
-		rows,
-	);
-	const reviewer = (id: string, model: string) => reviewerFor(vendorAmong(rows, id, model), models)?.choice.model;
+	const gateway = provider("p-router", "OpenRouter", "OpenRouter", ["openrouter/auto", "meta-llama/llama-4"]);
+	const reviewer = (author: Vendor | undefined, ...models: [provider: string, model: string][]) =>
+		reviewerFor(
+			author,
+			onOffer(models.map(([provider, model]) => ({ provider, model })), [...rows, gateway]),
+		)?.choice.model;
 
 	it("is the first entry of another vendor than the running model's", () => {
-		assert.equal(reviewer("p-team", "claude-opus-5-6"), "gpt-6.2-sol");
-		assert.equal(reviewer("p-codex", "gpt-6.2-sol"), "claude-opus-5-6");
+		const models: [string, string][] = [["p-team", "claude-opus-5-6"], ["p-far", "claude-old"], ["p-codex", "gpt-6.2-sol"]];
+		assert.equal(reviewer("anthropic", ...models), "gpt-6.2-sol");
+		assert.equal(reviewer("openai", ...models), "claude-opus-5-6");
 	});
 
-	it("is nobody when only the same vendor is left, or the running model's provider is unknown", () => {
-		assert.equal(reviewerFor(vendorAmong(rows, "p-far", "claude-old"), models.slice(0, 2)), undefined);
-		assert.equal(reviewer("p-gone", "claude-opus-5-6"), undefined);
+	it("is never a model whose vendor only its provider could tell", () => {
+		assert.equal(reviewer("anthropic", ["p-router", "openrouter/auto"]), undefined);
+		assert.equal(reviewer("anthropic", ["p-router", "openrouter/auto"], ["p-router", "meta-llama/llama-4"]), "meta-llama/llama-4");
+	});
+
+	it("is nobody for a running model of unknown vendor", () => {
+		assert.equal(reviewer(undefined, ["p-codex", "gpt-6.2-sol"]), undefined);
 	});
 });

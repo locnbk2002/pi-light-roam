@@ -23,11 +23,14 @@ import { modelsPlugin } from "./plugin.ts";
 /** How many models a list takes. */
 export const MAX_MODELS = 8;
 
+/** How many roles a list takes. */
+export const MAX_ROLES = 16;
+
 /**
- * One model of the list. `provider` names a connected model provider: its id (what the Settings page saves), its name
- * as people see it, or the provider's own name or type, which any account of it matches. `account` is the provider's
- * name when the Settings page saved its id: shown once that provider is gone, and matched when an account is connected
- * again under the same name. Without `thinking`, the level is `DEFAULT_THINKING`.
+ * One model of the list. An entry picked in Settings names its provider by id and keeps the provider's name as
+ * `account`, only to show it once that provider is gone. An entry from the file has no `account`: its `provider` is an
+ * id, a provider's name as people see it, or the provider's own name or type, which any account of it matches. Without
+ * `thinking`, the level is `DEFAULT_THINKING`.
  */
 export const ModelEntry = obj({
 	provider: str({ min: 1, max: 200 }),
@@ -64,6 +67,8 @@ export const NO_LIST: ModelListValue = { models: [], roles: {} };
 export const ModelListKind = modelsPlugin.thing("list", {
 	version: 1,
 	make: { atLeast: { people: editor, agents: admin } },
+	// Removing, moving or disabling a list changes what agents do as much as editing it does.
+	placeAtLeast: { people: editor, agents: admin },
 	override: true,
 	state: { models: ModelEntries, roles: RoleModels },
 	methods: {

@@ -1,12 +1,13 @@
 // The rules of a model list's value, for the server's writes, the config file and the form alike: which values are
 // refused, and the changes the form makes. Pure.
 
-import { MAX_MODELS, type ModelEntry, type RoleModels } from "./contract.ts";
+import { MAX_MODELS, MAX_ROLES, type ModelEntry, type RoleModels } from "./contract.ts";
 
 /** Why a value is refused. */
 export type ListProblem =
 	| { readonly kind: "duplicate"; readonly model: string }
 	| { readonly kind: "full"; readonly max: number }
+	| { readonly kind: "roles-full"; readonly max: number }
 	| { readonly kind: "role"; readonly role: string };
 
 /** A role's name: a role file's name without its ending. */
@@ -29,9 +30,11 @@ export function modelsProblem(models: readonly ModelEntry[]): ListProblem | unde
 	return undefined;
 }
 
-/** What is wrong with `roles`: a name no role file can have. */
+/** What is wrong with `roles`: too many, or a name no role file can have. */
 export function rolesProblem(roles: RoleModels): ListProblem | undefined {
-	const role = Object.keys(roles).find((name) => !isRoleName(name));
+	const names = Object.keys(roles);
+	if (names.length > MAX_ROLES) return { kind: "roles-full", max: MAX_ROLES };
+	const role = names.find((name) => !isRoleName(name));
 	return role === undefined ? undefined : { kind: "role", role };
 }
 

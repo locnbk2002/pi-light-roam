@@ -32,7 +32,7 @@ import {
 	type TestServer,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type ModelEntry, type ModelListId, ModelListKind, type ModelListValue } from "../contract.ts";
+import { MAX_ROLES, type ModelEntry, type ModelListId, ModelListKind, type ModelListValue } from "../contract.ts";
 import { type StandIn, standIn } from "./stand-in.ts";
 
 // The plugin's own folder: Pi Roam builds no plugin from a repository whose node_modules hold the running Pi Roam.
@@ -44,19 +44,15 @@ const GPT: ModelEntry = { provider: "workshop", model: "gpt-test", thinking: "lo
 let models: StandIn;
 let server: TestServer;
 let owner: PagePerson;
+/** Writes a file of the Pi's own config folder, which it follows. */
+let write: (file: string, value: object) => Promise<void>;
 /** A person's place below Pi. */
 let home: WorkspaceId;
 
 beforeEach(async () => {
 	models = await standIn();
 	const dataDir = await mkdtemp(join(tmpdir(), "model-list-"));
-	const provider = (...names: string[]) => ({
-		baseUrl: models.url,
-		api: "openai-completions",
-		apiKey: "none",
-		models: names.map((id) => ({ id, reasoning: true })),
-	});
-	const write = (file: string, value: object) =>
+	write = (file, value) =>
 		writeFile(join(dataDir, file), JSON.stringify(value), { mode: 0o600 });
 	await write("models.json", {
 		providers: { studio: provider("claude-test", "claude-other"), workshop: provider("gpt-test") },
@@ -80,6 +76,12 @@ afterEach(async () => {
 		await models?.stop();
 	}
 });
+
+/** A provider of the stand-in, as `models.json` takes it. */
+function provider(...names: string[]) {
+	const served = names.map((id) => ({ id, reasoning: true }));
+	return { baseUrl: models.url, api: "openai-completions", apiKey: "none", models: served };
+}
 
 /** Runs `fn` as trusted server code. */
 function asServer<T>(fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
@@ -160,7 +162,7 @@ it("gives Pi's list from pi.json, the same text until the session's model change
 	const session = await startSession(claude);
 	const { list } = await ask(session);
 	assert.ok(list !== undefined);
-	assert.ok(list.includes(`- Preferred: ${JSON.stringify({ ...claude, thinking: "high" })} `), list);
+	assert.ok(list.includes(`- Preferred: ${JSON.stringify({ ...claude, thinking: "high" })}\n`), list);
 	assert.ok(list.includes(`- Reviewer of your work: ${JSON.stringify({ ...gpt, thinking: "low" })} `), list);
 	assert.equal((await ask(session)).list, list);
 
@@ -183,12 +185,40 @@ it("follows the nearest list and its changes, and makes nothing up when that one
 	await setModels(mine, [{ provider: "gone", model: "gone-1" }, GPT], [other]);
 	const changed = (await ask(session)).list;
 	assert.equal(modelIn(changed, "Preferred"), "claude-other");
-	assert.match(changed!, /Reviewer of your work: none in the list/);
+	assert.match(changed!, /Reviewer of your work: none known to be/);
 
 	await setModels(mine, [other], []);
 	const { list: none } = await ask(session);
 	assert.match(none!, /^No model list is set/);
 	assert.doesNotMatch(none!, /claude-|gpt-/);
+});
+
+it("takes changed models from the file, and leaves out more roles than a list takes", async () => {
+	await asServer(async (ctx) => {
+		const pi = await (await ctx.get(Things, {})).pi({}, ctx);
+		const things = await ctx.get(ThingsList, { workspace: pi, kind: ModelListKind.name, from: "" });
+		const { rows } = await until(things.list, (list) => list.rows.length > 0, ctx);
+		const list = await ctx.get(ModelListKind.contract, { workspace: pi, thing: idOf(ModelListKind, rows[0]!)! });
+		await until(list.roles!, (roles) => Object.keys(roles).length === 1, ctx);
+		const roles = Object.fromEntries(Array.from({ length: MAX_ROLES + 1 }, (_, at) => [`role-${at}`, CLAUDE]));
+		await write("pi.json", { kinds: { [ModelListKind.name]: { value: { models: [GPT], roles } } } });
+		await until(list.models!, (models) => models.length === 1, ctx);
+		assert.deepEqual(list.roles!.value, { counsel: GPT });
+	});
+});
+
+it("drops a provider's models from the text once it is gone", async () => {
+	const session = await startSession(await choice("studio", "claude-test"));
+	assert.equal(modelIn((await ask(session)).list, "Fallback 1"), "gpt-test");
+	await write("models.json", { providers: { studio: provider("claude-test") } });
+	await asServer(async (ctx) => {
+		const pi = await (await ctx.get(Things, {})).pi({}, ctx);
+		const kept = await ctx.get(ThingsList, { workspace: pi, kind: ids.kind("pi.providers.compatible"), from: "" });
+		await until(kept.list, ({ rows }) => rows.every((row) => row.name !== "workshop"), ctx);
+	});
+	const { list } = await ask(session);
+	assert.doesNotMatch(list!, /gpt-test/);
+	assert.equal(modelIn(list, "Preferred"), "claude-test");
 });
 
 it("starts a subagent with the reviewer's value as it is, and leaves the text out of a subagent's prompt", async () => {

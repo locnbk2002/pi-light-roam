@@ -19,13 +19,21 @@ one, sessions run as before and agents are told to choose a reviewer from anothe
 Changes in Settings are saved at once; an **Override here** is saved with **Make**. The nearest list applies whole:
 lists are not merged, and an empty one means "no list here".
 
-A model that is not on offer stays in the list, marked with the reason, and is skipped. It works again when its account
-is connected under the same name.
+A model picked in Settings belongs to that one provider. When the provider or the model is no longer on offer, the entry
+stays in the list, marked with the reason, and is skipped. Another account never takes its place, also not one with the
+same name: pick the model again.
 
 | | People | Agents |
 |---|---|---|
 | Read the list | Viewer | Viewer |
-| Change it, or make one | Editor | Only where a person made them Admin |
+| Change, make, remove, move or disable one | Editor | Only where a person made them Admin |
+
+Moving a list also needs what Pi Roam asks for every move.
+
+**Everyone who can view a place sees its list**, with the providers' names and the models' ids, also when they may not use
+those providers. Agents are told only the models on offer to them.
+
+**Inherit things** switched off at a place does not hide the list there. Use **Disable here** on the list itself.
 
 ## Set Global's list from a file
 
@@ -52,7 +60,7 @@ In the Pi's `pi.json` (`~/.config/pi/server/<name>/pi.json`):
 - `provider` is a connected provider's name as Settings shows it, its id, or its type (`anthropic`, `openai-codex`). A
   type matches any account of it, the nearest place's first.
 - `thinking` is optional. Without it agents choose the level themselves, starting from `medium`.
-- A list takes 8 models. `pi-roam config check` says why a value was not applied.
+- A list takes 8 models and 16 roles. `pi-roam config check` says why a value was not applied.
 - Pi Roam applies the file when it changes. A later change in Settings stands until then.
 - Pi Roam reads such values for Global only. Other places are set in Settings.
 
@@ -61,9 +69,13 @@ In the Pi's `pi.json` (`~/.config/pi/server/<name>/pi.json`):
 One prompt section, `<model-list>`, for agents that can start subagents. Each model is written as the value that
 `pi__subagents__tools__spawn` takes. It changes only when the list, the models on offer or the session's model change.
 
-The reviewer is the first model on offer from a vendor known to differ from the running model's. The vendor is read from
-the model's id, then from the provider (`vendor.ts`). In doubt, for example with a compatible endpoint's own model names,
-the plugin names no reviewer.
+What is on offer is confirmed at each request, for one second at most. When that fails, the section names no model: it
+says that the list can't be checked now and how to look models up.
+
+The reviewer is the first model on offer that is known to be another vendor's than the running model. The vendor is read
+from the model's id only: a brand (`claude`, `llama`) or a vendor's namespace (`mistralai/…`), from the table in
+`vendor.ts`. The provider does not count, because gateways and own endpoints serve anybody's models. If either vendor is
+unknown, for example with an alias or an ARN, no review is called independent.
 
 ## Files
 
@@ -72,7 +84,8 @@ the plugin names no reviewer.
 | `contract.ts`, `server.ts` | The kind with its rights, and its stored value |
 | `list.ts` | Which values are refused, and the form's changes |
 | `offered.ts`, `vendor.ts` | The list against the models on offer; vendors and the reviewer |
-| `prompt.ts`, `worker.ts` | The agents' text, and when it is read |
+| `prompt.ts` | The agents' text |
+| `worker.ts`, `section.ts`, `lookup.ts` | When it is read, and what happens when Pi Roam does not answer in time |
 | `web.tsx`, `settings.tsx`, `editor.tsx` | The Settings page |
 
 Automatic fallback can use `onOffer` in `offered.ts`: the usable models in order.

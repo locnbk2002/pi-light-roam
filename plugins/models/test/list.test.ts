@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MAX_MODELS } from "../contract.ts";
+import { MAX_MODELS, MAX_ROLES } from "../contract.ts";
 import { modelsProblem, moved, rolesProblem, withoutRole } from "../list.ts";
 
 const entry = (model: string, provider = "p") => ({ provider, model });
@@ -18,6 +18,12 @@ describe("a list's value", () => {
 	it("is bounded", () => {
 		const many = Array.from({ length: MAX_MODELS + 1 }, (_, at) => entry(`m${at}`));
 		assert.deepEqual(modelsProblem(many), { kind: "full", max: MAX_MODELS });
+	});
+
+	it("takes a bounded number of roles", () => {
+		const roles = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`r${at}`, entry("a")]));
+		assert.equal(rolesProblem(roles(MAX_ROLES)), undefined);
+		assert.deepEqual(rolesProblem(roles(MAX_ROLES + 1)), { kind: "roles-full", max: MAX_ROLES });
 	});
 
 	it("names roles as role files are named", () => {
