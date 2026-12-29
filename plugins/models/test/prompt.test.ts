@@ -37,6 +37,14 @@ describe("the agents' text", () => {
 		assert.match(text, /- Role `tester`: .*no independent review/);
 	});
 
+	it("never takes a gateway's own route for an independent reviewer, whatever its name says", () => {
+		const route = { provider: "p-gate", model: "review-qwen" };
+		const gate = provider("p-gate", "Gate", "Compatible", [route.model]);
+		const text = modelListText({ models: [gpt, route], roles: { tester: route } }, [...rows, gate], gpt.model);
+		assert.match(text, /- Role `tester`: .*no independent review/);
+		assert.match(text, /Reviewer of your work: none/);
+	});
+
 	it("leaves out what is not on offer, and says when nothing is", () => {
 		const gone = { provider: "p-gone", account: "Secret account", model: "gone-1" };
 		assert.doesNotMatch(modelListText({ models: [gone, gpt], roles: { a: gone } }, rows, claude.model), /gone|Secret/);

@@ -1,13 +1,13 @@
-// Which vendor made a model, so a review can come from another one. Told only by the model's id: a brand ("claude") or a
-// vendor's namespace ("meta-llama/…"). The provider never counts, because most serve several vendors' models and an
-// endpoint serves what its owner put behind it. Pure.
+// Which vendor made a model, so a review can come from another one. Told only by the model's id: the brand it starts
+// with ("claude") or a vendor's namespace right before it ("meta-llama/…"). The provider never counts, because most
+// serve several vendors' models and an endpoint serves what its owner put behind it. Pure.
 //
 // `VENDORS` is the one place with vendors' words. It only tells vendors apart; it never suggests or picks a model.
 
 /** A vendor's name as the agents read it: only ever one of this table's. */
 export type Vendor = (typeof VENDORS)[number]["vendor"];
 
-/** Each vendor's brands (a word in an id, up to its first digit) and namespaces (a whole part before the last one). */
+/** Each vendor's brands (the first word of an id's name, up to its first digit) and namespaces (the whole part before the name). */
 const VENDORS = [
 	{ vendor: "anthropic", brands: ["claude"], namespaces: ["anthropic"] },
 	{ vendor: "openai", brands: ["gpt", "chatgpt", "codex"], namespaces: ["openai"] },
@@ -33,20 +33,33 @@ const VENDORS = [
 	readonly namespaces: readonly string[];
 }[];
 
-/** The vendor of the model with id `model`; `undefined`: not known, or the id names several (a distilled model). */
+/**
+ * The vendor of the model with id `model`: the id's name starts with a brand, or a vendor's namespace stands right
+ * before it. `undefined`: not known. That includes a brand anywhere else, as in a gateway's own route ("review-qwen"),
+ * and an id that names several vendors (a distilled model).
+ */
 export function vendorOf(model: string): Vendor | undefined {
 	const id = model.toLowerCase();
 	// An ARN ends in a name its account chose.
 	if (id.startsWith("arn:")) return undefined;
-	const namespaces = id.split(/[/.]/).slice(0, -1).map((part) => part.replace(/^[~@]/, ""));
-	const words = id.split(/[^a-z0-9]+/);
-	const found = VENDORS.filter(
+	const path = id.split("/");
+	const last = path.pop() ?? "";
+	// Amazon Bedrock writes the vendor before a dot: "us.anthropic.claude-…". A version's dot follows a digit.
+	const dotted = /^(?:[a-z][a-z-]*\.)+/.exec(last)?.[0] ?? "";
+	const name = last.slice(dotted.length);
+	const namespace = (dotted === "" ? path.at(-1) : dotted.split(".").at(-2))?.replace(/^[~@]/, "");
+	const words = name.split(/[^a-z0-9]+/);
+	const isBrand = (each: (typeof VENDORS)[number], word: string | undefined) =>
+		word !== undefined &&
+		((each.brands as readonly string[]).includes(word.replace(/\d.*$/, "")) ||
+			(each.vendor === "openai" && /^o\d$/.test(word)));
+	const known = VENDORS.filter(
 		(each) =>
-			namespaces.some((part) => (each.namespaces as readonly string[]).includes(part)) ||
-			words.some((word) => (each.brands as readonly string[]).includes(word.replace(/\d.*$/, ""))) ||
-			(each.vendor === "openai" && words.some((word) => /^o\d$/.test(word))),
+			isBrand(each, words[0]) || (namespace !== undefined && (each.namespaces as readonly string[]).includes(namespace)),
 	);
-	return found.length === 1 ? found[0]?.vendor : undefined;
+	const vendor = known.length === 1 ? known[0] : undefined;
+	const others = VENDORS.some((each) => each !== vendor && words.some((word) => isBrand(each, word)));
+	return others ? undefined : vendor?.vendor;
 }
 
 /** Whether two models are known to come from different vendors: never when one of them is unknown. */
