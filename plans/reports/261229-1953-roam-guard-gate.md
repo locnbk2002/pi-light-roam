@@ -4,13 +4,46 @@
 subagents. Agents may change Pi Roam itself after a person says yes, and the guards never. Until the second worker adds
 the approvals, every "ask" still blocks.
 
-- Branch `feat/roam-guards`, HEAD `35f79a0`, local only. Newest commits: `8b3357d` (sandbox), `da339d9` (gate),
-  `35f79a0` (`approvals.ts` alone).
-- `pnpm test`: 290 kit tests, 120 for Pi Roam, 4 for the sandbox and the policy test pass. `pnpm run typecheck` passes.
+- Branch `feat/roam-guards`, HEAD `38c9a77`, local only. Newest commits: `f57fec5` (`approvals.ts` alone), `38c9a77` (the rest).
+  Each passes the typecheck.
+- `pnpm test`: 290 kit tests, 133 for Pi Roam, 4 for the sandbox and the policy test pass. `pnpm run typecheck` passes.
 - The CLI is unchanged: nothing under `extensions/`, `skills/`, `agents/`, `rules/` or `hosts/cli/` was touched.
 - **Not tested on macOS.** Agents work only on the machine Pi Roam runs on; on any other the four tools are blocked.
 
-## Last round: the re-review's decisions
+## Last round: what a yes holds for
+
+| # | Now | Proof |
+|---|---|---|
+| 1 | A question that runs plugin code names each plugin, its folder or source, and its changed files. The gate keeps a digest of the code and compares it when an answer arrives and directly before the run. Anything added or changed needs a new question. | Real server: the same plugin, a second one and a new one change while the question waits, for `apply`, install and switching on: none runs. With stand-ins also after a wait, for `restart` too |
+| 2 | `write` and `edit` on a `pi.json` compare the settings before and after, read as Pi Roam reads them. A change of which plugins run, or a file that cannot be read, is refused and points to the plugin tools. Other settings ask by name. A command that writes or removes a `pi.json` is refused. | Real server; the parser compared with Pi Roam's own, the edit with the real tool's |
+| 3 | A command is read as a whole first, and refused wins. | About 50 refused changes, each in 5 surroundings and from 4 folders |
+| 4 | "Writing runs nothing" holds only for code built into a plugin. Files a plugin reads while it runs count at once; packages it does not have built in, in the next session. Changing the folder of a switched-on plugin that does either asks once for that folder and session. | Real server: both happened without an apply |
+
+**How the changed plugins are read:** a new small server part (`server.ts`) reads Pi Roam's own list of plugins, sources
+and changes, and gives it only to the session's worker. The worker makes the digest from the size and times of all files,
+installed packages too: 0.9 s for 50,000 files. Without that list no plugin code, file change or command runs.
+
+**Limits:**
+- An update never has a fixed version: Pi Roam picks it while it updates and does not say it beforehand. An install has
+  one only with an exact version or a whole commit in it. The packages a source depends on are fetched then, too.
+- Whether a plugin reads files while it runs is told by its source text. One that opens them in another way is missed.
+- An instant stays between the last look and Pi Roam's own reading.
+- A `pnpm install` in another checkout can touch the times of shared files. Then the gate asks once more for nothing.
+
+**My choices, easy to change:**
+- `pi-roam apply`, `restart`, `start`, `server` and `plugin install|new|update|retry|on` in `bash` are refused and point
+  to the plugin tools: a command's question would name no code, which is the same gap as in point 1.
+- What `pi.json` itself sets about plugins, only a person changes now, because the plugin tools cannot.
+
+**Tests:** the first six real-server tests failed on the old code; the seventh, about packages that are not built in, was
+written later and ran only on the new code. From inside a protected folder the old code only asked about 4 of 6 commands
+that it refused elsewhere. Of 15 deliberate breaks 14 were caught; the test for the last one is
+sharper now. A full run failed twice because a test's download went on into the next test. That test now says no instead,
+and two full runs passed.
+
+## Round before: the re-review's decisions
+
+Where this differs from the section above, the section above holds.
 
 Decision 1 was replaced while I worked: agents may change Pi Roam, and each step asks.
 
@@ -27,7 +60,7 @@ Decision 1 was replaced while I worked: agents may change Pi Roam, and each step
 | 6 | 5 s for looking up an answer, 5 s for the last look, and Stop is checked directly before the tool starts. | Each part made to hang; a stop at that moment |
 | 7 | The sandbox takes 8 harmless variables and says what it does not do. `pnpm run test:rules` is new for macOS. | A test with false keys in the environment |
 
-**When plugin code runs (tried on a real server):** at install, at `apply`, and at a server restart. Not when a file is
+**When built plugin code runs (tried on a real server):** at install, at `apply`, and at a server restart. Not when a file is
 written, not in a new session, and not when another plugin is switched. That holds for a plugin anywhere on the disk and
 for one in Pi Roam's own plugin folders. So an agent makes a plugin (one question), edits it freely, and asks once per
 apply. **The limit:** a restart by a person or the computer also runs what was written and never applied, without a
@@ -54,9 +87,9 @@ tests run on Linux, for example in a virtual machine. The alternative, macOS's o
 by Apple and could not be tried here. On macOS `pnpm run typecheck` and `pnpm run test:rules` run without a sandbox; the
 second starts the guards on a temporary home folder and runs no command it judges.
 
-## Round before: the nine review fixes
+## Earlier: the nine review fixes
 
-Where this differs from the section above, the section above holds.
+Where this differs from the sections above, those hold.
 
 | # | Now | Proof |
 |---|---|---|
@@ -88,7 +121,9 @@ Where this differs from the section above, the section above holds.
   `approvals.ts`). Model choice for subagents, `ask`, document edits and review comments stay harmless.
 
 **For the approvals branch:** `feat/roam-approvals` has changes that are not committed in `gate.ts`, `approvals.ts` and
-`installation.ts`, and these will conflict. New since then: the question has `things`; `approvals` gets a context that
+`installation.ts`, and these will conflict. New since then: a `server.ts` here
+too, so both parts have to be served from one file; the question has `basis`, a digest an answer holds for; the hook's
+`memo` is needed; `gateExtension` takes `plugins`; the question has `things`; `approvals` gets a context that
 stops after 5 s; `own` has `version` and `requires`; `thingKind` is now `identify`; `staysOn` is gone. `SETTING_FILES`, `findInstallation` and `parseSetting` no longer exist. The
 question's `location` is now always set when the conversation has one. In the tests, `proveHome` is now `proveFolders`,
 and stand-ins for guard scripts need `standIn(...)`.
@@ -105,6 +140,8 @@ and stand-ins for guard scripts need `standIn(...)`.
 | `installation.ts` | Node and the kit, and whether a session works on this machine |
 | `identify.ts` | Kind and name of a thing or place with an id |
 | `kit-itself.ts` | Which plugin changes concern the kit itself |
+| `plugin-code.ts`, `plugin-list.ts`, `plugin-list.server.ts` | Which plugin code a call would run, its digest, and the list from the server |
+| `pi-json.ts` | Which settings a change of a `pi.json` changes |
 | `self-check.ts` | What is missing of the gate for an agent, and the probe's answer |
 | `roam-settings.ts` | Finds calls that would change Roam's settings or the guards themselves |
 | `tool-rules.ts` | The reviewed tool lists |
@@ -251,5 +288,5 @@ so a Roam update with new tools fails it until they are reviewed.
 2. Is the proposal for `test:kit` on macOS right?
 
 Status: DONE_WITH_CONCERNS
-Summary: Agents may change Pi Roam after a yes, once and with exactly the approved arguments; the guards stay closed to them. The other six decisions are in, with tests on real sessions.
-Concerns/Blockers: Every "ask" blocks until approvals are added. A restart outside the agents' tools runs plugin code nobody applied. Not tried on macOS.
+Summary: A yes now holds only for the plugin code and the pi.json it was asked about, a refused change is always found first, and changing a running plugin that reads its own files asks.
+Concerns/Blockers: Every "ask" blocks until approvals are added. Updates have no fixed version. A restart outside the agents' tools runs plugin code nobody applied. Not tried on macOS.
