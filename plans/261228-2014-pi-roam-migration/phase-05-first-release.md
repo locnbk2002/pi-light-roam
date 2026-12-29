@@ -9,6 +9,7 @@
 - [ ] Put a pinned kit checkout on the Mac mini in a root-owned folder, for example under `/Library/Application Support/Pi/`, and name it as a folder source in the policy file. The skills link points to the same folder. Folder instead of Git: the app has no npm, and Git there could not read the private repository over SSH. Install any npm packages with your own Node first.
 - [ ] You run a reviewed script with `sudo` for the policy file and the kit folder: install, update and rollback. **Every kit update needs it**, not only the first install. Rehearse on the laptop, including that a folder owned by you is refused. A broken guard then stops all new sessions, so every update is tried on the laptop first.
 - [ ] Repeat the [skill trial](../reports/261229-0016-roam-skill-trial.md) on Roam 1.12 with the real skills link, including an update and a rollback.
+- [ ] After every install and update, before work resumes: run the gate probe. "Command not found" means the guards are not active.
 - [ ] Vet Codex on the Mac mini with `vet-codex.mjs` (repeat after each Codex update), then one search with `"globalInstructions": "hidden"`.
 - [ ] Check web search from a researcher subagent, and what one search costs of the Plus limits (the trial used 55,000 input tokens, partly from long Codex instructions on the Mac mini).
 - [ ] Release the kit **before** the matching `pi-light` change (it removes `advisor` and `counsel` there). Rolling the kit back means rolling `pi-light` back too.
