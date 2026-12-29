@@ -22,6 +22,11 @@ Why not extract everything first: the scripts read project policies, follow link
 - [ ] Small server part that records who answered a question. It answers only for a request made by the same session, conversation and call for the same action, and returns only what is needed. Phase 4 uses it too. The spike's version accepts any request: do not reuse it.
 - [ ] Carry every answer through: allow, warning, rewritten arguments, ask, block.
 - [ ] Privacy "ask" parks the call and shows a card in the chat and Inbox; approval covers that exact call once, in that folder and on that machine. A Stop withdraws the question. The CLI keeps its `APPROVED:` flow.
+- [ ] **"Allow in this session"** beside "Allow once", for ordinary questions only (user's decision, 29 December). Owner-only questions keep "Allow once".
+  - The card says before the press what it covers. A command: exactly the same text in the same folder on the same machine. `write` and `edit`: files in the same real folder and below it, links followed; not offered for `/`, the home folder itself or folders that hold settings or secrets. Other tools: not offered.
+  - Every check still runs on every call. A new reason, a refused target or anything high-risk asks or blocks as before.
+  - Kept in the server's record with the person who gave it. It covers the session's subagents too, and the card says so. It ends when the session is archived or removed, when it is taken back, when that person may no longer answer, and with the refuse-everything switch. A copied session starts without it.
+  - The answered card shows "Allowed in this session" with "Take back". Test: another command, folder, session or reason asks again; taking it back counts for the very next call.
 - [ ] After an approval, check again: arguments, folder, machine and policy may have changed.
 - [ ] Run each call in the folder and machine that were checked. Roam looks them up again after the check, so a move in between could change them: use the checked environment, or refuse when it differs.
 - [ ] Time limits as today (5 seconds per guard, 10 in total). If the helper fails or times out: privacy, scout and destructive block; context-firewall allows.
