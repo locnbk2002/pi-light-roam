@@ -75,6 +75,7 @@ Your workflow (stage routing, the kit's skills, roles, guards, model fallback, c
 - The `ak-` prefix is removed in `pi-light-kit`, for both environments.
 - Roam agents use a shared, hosted browser shown inside Roam, not each person's local browser.
 - A few people will join, mainly to change and review UI. Nobody is invited before phase 7 is done.
+- Agents may change Roam itself when you ask for it, with your approval for each change. Only the guards stay out of their reach.
 - The guards load from a root-owned policy file on the Mac mini. The kit folder there must be root's too, so each kit update needs `sudo`.
 - Prompt templates are off in Roam: a filled-in template cannot be told from your own words.
 - Agents' terminal tools are off in Roam; `bash` stays, and people can still open terminals.
