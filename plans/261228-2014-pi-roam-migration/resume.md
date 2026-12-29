@@ -14,4 +14,23 @@ Installed in the Pi CLI on the laptop (archpad) and the Mac mini; both load 24 k
 
 ## Next
 1. Kit pull request 15 (AgentKit beta.35 to beta.38) was made with the old names and must not be merged. After `ak login`: dry run with the new script, then a new sync, then close 15.
-2. Phase 3 (guards) is under way since 2026-12-29: guard gate, then approvals; web search script in parallel.
+2. Phase 3 (guards), below.
+
+## Phase 3: paused on 29 December
+The user paused because the GPT limit was nearly used up. The two running workers still finish their fixes. Everything after that waits for the user's word. Nothing is pushed.
+
+| Part | Branch and worktree of `pi-light-kit` | State |
+|---|---|---|
+| Web search command | `feat/web-search-script`, `-web-search` | Accepted at `f591815`; not yet a Roam tool |
+| Test sandbox | `feat/test-sandbox`, `-test-sandbox` | Done, merged into the guards branch |
+| Guard gate | `feat/roam-guards`, `-roam-guards` | Accepted up to `38c9a77` except three rare plugin-code cases; fixes under way |
+| Approvals | `feat/roam-approvals`, `-roam-approvals` | First version blocked by review at `be7e36f`; fixes under way |
+
+When work continues:
+1. Send both fixes back to their own GPT-6.2 Sol reviewers.
+   - Guards: `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-roam-guards--/2026-12-29T13-47-18-321Z_2ff1ec98-72116e56-95626299-f2cb.jsonl`
+   - Approvals: `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-roam-approvals--/2026-12-29T15-51-15-130Z_d0f21f31-3109db30-93126865-56a2.jsonl`
+2. Merge guards into approvals. Both have a `server.ts`; the approvals need the gate's `basis`, `things` and decision checks; put the approvals tests into the sandboxed `test:roam`.
+3. Build "Allow in this session" (see `phase-03-guards.md`).
+4. Merge web search and connect it as a Roam tool; add its tests to `test:kit`.
+5. Final review of everything together, then ask the user about release and phase 4.
