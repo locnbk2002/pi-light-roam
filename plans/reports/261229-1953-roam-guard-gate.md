@@ -38,6 +38,9 @@ Commit `9e86e6f` on `feat/roam-guards`, local only. Where this differs from the 
 - A plugin change that a person starts in the instant between the last look and the run can still leave something undone
   that the agent's call then finishes.
 
+**After the review (`0643241`):** the question names every plugin that may run by its manifest as it is now, also one that a changed manifest switches on or renames, and the digest also covers device-policy folders that were empty.
+The last look before a `pi.json` change also checks that no source from that file waits to be installed; typecheck and the full `pnpm test` pass.
+
 **For the approvals branch:** `gateExtension` also takes `serverStart`, see `worker.ts`. `reasons` for a removal or for
 switching off names no code, but has a `basis` now.
 
