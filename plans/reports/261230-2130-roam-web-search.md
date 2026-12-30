@@ -1,0 +1,42 @@
+# Web search tool in the Roam plugin
+
+Agents in Pi Roam now have `locbt__kit__web_search`. It works end to end with a stand-in for Codex, and one real search through the same process script gave a sourced answer in 27 seconds. Typecheck and the full `pnpm test` pass. macOS and a real search from inside a Roam session are not tested.
+
+## What it does
+
+- The only argument is `question`. Unknown arguments are rejected. Home, lock folder and time limit (150 seconds) come from the host.
+- The search runs in its own process with a clean environment and no shell. It uses the same lock as `scripts/web-search/web-search.mjs`, so the two never search at once.
+- A Stop closes the process's input. The script then ends Codex and its children. SIGKILL follows only if the script is still there after 10 seconds.
+- Each failure code gives the script's message and what the agent should do next.
+- It runs without a question to a person. The refuse switch stops it.
+- `web-search.mjs` and `run-search.mjs` started through bash ask a person; `vet-codex.mjs` asks the owner only.
+
+## Setting the Codex path
+
+It is needed only when Codex is not in a usual place (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `/usr/bin`, the Codex app). `PATH` is not used. Write `locbt.kit.json` beside Pi Roam's `pi.json` (`~/.config/pi/server/<name>`), or in the device policy's folder, which counts first:
+
+    { "webSearch": { "codex": "/full/path/to/codex" } }
+
+An agent that writes this file has to ask the owner. When the file becomes wrong while Roam runs, the last good value stays.
+
+## After a crash
+
+Roam does not repeat the call. When the worker dies, the search notices and ends Codex. The agent then reads that the call was interrupted and decides whether to ask again. The cut-off search may have counted towards the ChatGPT limit.
+
+## Commits on `feat/roam-web-search`
+
+- `56ac8e9` merge of the script, with its tests in `test:kit`
+- `b188316` bash rules for the scripts
+- `fed6194` the tool, its setting, reviewed-list entry, tool map, verified tools, README and tests
+
+## Limits
+
+- Not tested: macOS, the setting in the device policy's folder, and a real search from inside a Roam session (the real one started `run-search.mjs` directly).
+- 17 tests were skipped in the full run, none about web search: 11 browser tests that run only on request, 4 that cannot run inside the sandbox, 1 this machine does not allow, 1 that needs the Pi CLI's permission extension.
+- The sign-in must be in Codex's own file (its default). A sign-in in the system keyring is not found by the tool.
+- If the script itself has to be killed with SIGKILL, it cannot end Codex any more, so Codex could stay behind. No test covers that.
+- Roam turns a bare number given as the question into text before the tool sees it. This is harmless.
+
+## Open questions
+
+- Does the owner's Codex on the Mac keep its sign-in in the file or in the keyring? With the keyring the tool would need one more setting.
