@@ -1,0 +1,63 @@
+# "Allow in this session", and guards that start beside a broken package.json
+
+Both parts work and are committed on `feat/roam-session-approvals` (local, not pushed).
+
+## Commits
+
+- `3a66ced` merges the CLI fix.
+- `1e26575` starts Pi Roam's guards while a project's `package.json` is broken.
+- The commit on top of it, `feat(roam): allow an ordinary call for the whole session, and take it back`.
+
+## Broken package.json
+
+A required guard now starts through a fixed `sh` text that goes to the kit's folder. The folder and the program are its
+arguments. The real folder goes along in `PI_KIT_HOOK_CWD`, unchanged. If the kit's folder, the preload or the real
+folder is missing, or the real folder is no full path, the call is blocked. The optional guard against large output starts
+as before.
+
+## How it is decided what a yes covers
+
+- It is offered only when the kit's own rules alone ask, and without any risk. Whatever the guard scripts ask, and
+  whatever concerns plugins, `pi.json` or other tools, is still asked each time.
+- **Command:** a digest of all arguments, the machine, and the folder by its name and its real place. If its question
+  could not name every place it writes to (more than three), nothing is offered.
+- **`write` and `edit`:** the real folder of the target and below. Which folders are never offered is in
+  `hosts/roam/guards/session-cover.ts`. `read` is supported too, but today it has no ordinary question.
+- **Kinds of reasons:** each must have been in the question. For a command, every place outside the working folder is a
+  kind of its own, so a link that is turned asks again.
+- **Record:** the server keeps it, made from the person's answer to exactly the card that was shown. A worker can only ask
+  "is this call covered?".
+- It is looked up after all checks and again directly before the run. Taken back in between, the call does not run; that
+  includes the first call.
+
+## The list
+
+It is a view of the session: "+" beside the tabs, then "Allowed in this session". Pi Roam's coding app shows plugin items
+in the header only when another app places the session, so a chip there would not be seen. The view works the same on
+phone and desktop and needs no layout of its own.
+
+## Tests
+
+- Typecheck passes.
+- `pnpm test` ran once in full: 4 sandbox and 294 kit tests passed, and of the Pi Roam tests 606 passed and 1 failed. That
+  test replaces a line of source text that had changed. After its repair it passed by itself; the full run was not
+  repeated. One test, for a removed session, was added later and passes. The policy test passes.
+- All 13 browser tests pass (Brave, desktop and phone).
+- Pictures: `.scratch/approvals/shots/session-*.png` (question for a command and for a folder, answered card, list).
+
+## Limits
+
+- Archiving anything in this Pi ends every such yes, not only the archived session's. Pi Roam tells plugins only when the
+  last archive was. The card and the README say so.
+- A removal of the kit is noticed by Pi Roam's count of plugin applies, and the removal steps in the README end
+  everything as well. It is not noticed when Pi Roam is stopped, started without the kit, stopped again and started with
+  it, without any apply in between.
+- If a person loses the role and gets it back before any call or look at the list, their yes still holds.
+- A folder with a `.pi` folder, a dotenv file or a guard settings file directly in it is not offered. Below an offered
+  folder such files ask for themselves.
+- Pi Roam 1.12 cannot copy a whole session, so that was tested with another session. A subagent was tested as covered.
+- Not tested on macOS or in the isolated test Pi.
+
+## Questions
+
+1. Is it acceptable that archiving anything ends all of them? Telling sessions apart would need a watcher on each session.

@@ -29,6 +29,9 @@ Roam does not repeat the call. When the worker dies, the search notices and ends
 - `b188316` bash rules for the scripts
 - `fed6194` the tool, its setting, reviewed-list entry, tool map, verified tools, README and tests
 
+- `f7f2730` after review: the tool refuses a Codex program that lies, or is reached through a link that lies, in the agent's working folder, `/tmp` or Pi Roam's plugin folders. A process that does not start gives a fixed text without a path, and the README says what the bash rules for the scripts do not catch.
+- The full `pnpm test` then passed. One run before it failed in `hosts/roam/approvals/test/waiting-calls.test.ts:204` under load; that test has a timing gap of its own (it passed 4 of 4 runs with and without this change) and was left alone.
+
 ## Limits
 
 - Not tested: macOS, the setting in the device policy's folder, and a real search from inside a Roam session (the real one started `run-search.mjs` directly).
