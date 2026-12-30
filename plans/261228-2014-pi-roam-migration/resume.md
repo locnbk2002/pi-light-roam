@@ -35,3 +35,6 @@ When work continues:
 3. Build "Allow in this session" (see `phase-03-guards.md`).
 4. Merge web search and connect it as a Roam tool; add its tests to `test:kit`.
 5. Final review of everything together, then ask the user about release and phase 4.
+
+## To fix in the kit
+- A merge conflict in `package.json` locks an agent out completely in the CLI: Node refuses to start the guard scripts (they are started with a preload) while the file is not valid JSON. Start them from a folder without that file, and pass the working folder separately. Found on 30 December.
