@@ -36,5 +36,5 @@ When work continues:
 4. Merge web search and connect it as a Roam tool; add its tests to `test:kit`.
 5. Final review of everything together, then ask the user about release and phase 4.
 
-## To fix in the kit
-- A merge conflict in `package.json` locks an agent out completely in the CLI: Node refuses to start the guard scripts (they are started with a preload) while the file is not valid JSON. Start them from a folder without that file, and pass the working folder separately. Found on 30 December.
+## Lockout fix, for the next kit release (user's decision, 30 December)
+A broken `package.json` (merge markers) kept the guard scripts from starting, so every call was refused. Fixed for the CLI on branch `fix/guards-start-with-broken-package-json` (worktree `-guard-start`), reviewed by GPT-6.2 Sol. The Roam side (`hosts/roam/guards/guard-process.ts`) still needs its own version after the merge: `MachineProcesses.start` has no folder option, so a small trusted launcher must start Node in the kit's folder and hand over the real one, and fail closed.
