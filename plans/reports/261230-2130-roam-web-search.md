@@ -1,5 +1,28 @@
 # Web search tool in the Roam plugin
 
+## Current state: search through OpenAI's provider (commit `e86f212`)
+
+This replaces the Codex-based Roam tool that the sections below describe. They stay as history.
+
+- **Request:** one request with fixed rules, the question and OpenAI's `web_search`. The payload is written whole by the
+  kit, so nothing of the session or of Pi's usual payload goes along. Low effort, 8,000 output tokens where Pi may send a
+  limit, 20,000 characters at most in any case, 120 seconds, no retries.
+- **Model:** role `web-search` in the `locbt.models` list, then the agent's or session's model, then the first fitting
+  model of the list. Only providers of the kinds `openai` and `openai-codex`. Never "Chat Latest". No second model is tried.
+- **Session on another vendor's model:** Pi Roam does not put the OpenAI model into `api.models` then. The tool asks the
+  provider itself for the model's definition and one request's sign-in, as Pi Roam's own request code does.
+- **Limit of that way:** an OpenAI provider with its own configuration (address, headers, models, or kept from
+  `models.json`) signs only for models the session runs on. The tool then says so.
+- **Another machine:** allowed, because nothing runs there.
+- **Crash:** not repeated. The agent reads that the call was interrupted.
+- **Check for secrets:** the unchanged `question-check.mjs`, loaded by Node (`createRequire`) because Pi Roam cannot build
+  a file with `import.meta` into a plugin. When it does not load, nothing is sent.
+- **`scripts/web-search`:** identical to `f591815`.
+- **Tests:** typecheck passes; full `pnpm test` passes (4, 354, 624, 1 passes; 17 skips). All searches there go to a
+  stand-in on this machine. No real search was run with this version.
+
+---
+
 Agents in Pi Roam now have `locbt__kit__web_search`. It works end to end with a stand-in for Codex, and one real search through the same process script gave a sourced answer in 27 seconds. Typecheck and the full `pnpm test` pass. macOS and a real search from inside a Roam session are not tested.
 
 ## What it does
