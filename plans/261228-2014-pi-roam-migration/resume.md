@@ -1,4 +1,4 @@
-# Where we are (2026-12-29)
+# Where we are (2026-12-30)
 
 Phases 1 and 2 and the model list are done and accepted by the GPT reviewer.
 
@@ -16,28 +16,21 @@ Installed in the Pi CLI on the laptop (archpad) and the Mac mini; both load 24 k
 1. Kit pull request 15 (AgentKit beta.35 to beta.38) was made with the old names and must not be merged. After `ak login`: dry run with the new script, then a new sync, then close 15.
 2. Phase 3 (guards), below.
 
-## Phase 3: paused on 29 December
-The user paused because the GPT limit was nearly used up. Both workers finished their fixes, and the laptop was shut down at the user's request. Everything after that waits for the user's word. Nothing is pushed.
+## Phase 3: built and combined; the final review stopped at the GPT limit on 30 December
+Everything is on branch `feat/roam-session-approvals` of `pi-light-kit` at `c5db592` (worktree `~/code/pi-light-kit-session-approvals`): guards, approvals, "Allow in this session", web search, the lockout fix. Full test run and typecheck passed there. The 14 browser tests last ran at `b802926`; the cards have not changed since. Nothing is pushed.
 
-| Part | Branch and worktree of `pi-light-kit` | State |
-|---|---|---|
-| Web search command | `feat/web-search-script`, `-web-search` | Accepted at `f591815`; not yet a Roam tool |
-| Test sandbox | `feat/test-sandbox`, `-test-sandbox` | Done, merged into the guards branch |
-| Guard gate | `feat/roam-guards`, `-roam-guards` | Three rare plugin-code cases fixed at `9e86e6f`; review of `38c9a77..9e86e6f` still to do |
-| Approvals | `feat/roam-approvals`, `-roam-approvals` | Review findings fixed at `5a837e6`; second review still to do |
+Left to do:
+1. The final GPT-6.2 Sol review stopped after 7 minutes without a result. Resume it, telling it that HEAD is now `c5db592` (a session without a project may change its own working folder):
+   `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-session-approvals--/2026-12-30T16-06-02-142Z_54082564-cc7cb48b-1d605f6a-4fb3.jsonl`
+   Not yet seen by any reviewer: the simpler xargs rules (`7ab346b`), the merge (`0199322`), `d7f1cc8`, `c5db592`.
+2. The rest of the trial in the test Pi. It has the new kit in `.scratch/phase3/pi-light-kit`, needs no new sign-in, but uses the same GPT limit. Seen to work there: the gate self-check, the refused key, one real web search with GPT-6 Luna. Left: answer a real question with "Allow once" and "Allow in this session", take one back. Old question data of the first trial was cleared; a copy of the data from before is `.test-pi/before-phase3` (delete it after the trial).
+3. Not possible there: a search from a Claude session. Do it on the Mac mini in phase 5.
+4. Then ask the user about release and phase 4.
 
-When work continues:
-0. The merge also needs `serverStart` for `gateExtension`, and the refusal check before every wrapped tool; see both reports.
-1. Send both fixes back to their own GPT-6.2 Sol reviewers.
-   - Guards: `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-roam-guards--/2026-12-29T13-47-18-321Z_2ff1ec98-72116e56-95626299-f2cb.jsonl`
-   - Approvals: `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-roam-approvals--/2026-12-29T15-51-15-130Z_d0f21f31-3109db30-93126865-56a2.jsonl`
-2. Merge guards into approvals. Both have a `server.ts`; the approvals need the gate's `basis`, `things` and decision checks; put the approvals tests into the sandboxed `test:roam`.
-3. Build "Allow in this session" (see `phase-03-guards.md`).
-4. Merge web search and connect it as a Roam tool; add its tests to `test:kit`.
-5. Final review of everything together, then ask the user about release and phase 4.
+Worth knowing: a changed question form with the same version makes Pi Roam answer "The request type is unavailable". After the first release, raise the form's version with every change of its fields.
 
 ## Lockout fix, for the next kit release (user's decision, 30 December)
-A broken `package.json` (merge markers) kept the guard scripts from starting, so every call was refused. Fixed for the CLI on branch `fix/guards-start-with-broken-package-json` (worktree `-guard-start`), reviewed by GPT-6.2 Sol. The Roam side (`hosts/roam/guards/guard-process.ts`) still needs its own version after the merge: `MachineProcesses.start` has no folder option, so a small trusted launcher must start Node in the kit's folder and hand over the real one, and fail closed.
+A broken `package.json` (merge markers) kept the guard scripts from starting, so every call was refused. Fixed for the CLI on branch `fix/guards-start-with-broken-package-json` (worktree `-guard-start`), reviewed by GPT-6.2 Sol.  The Roam side has its own `sh` launcher in `hosts/roam/guards/guard-process.ts`.
 
 ## Web search in Roam: through the OpenAI provider (30 December)
 The user asked for a trial, and it worked: see `plans/reports/261230-2205-provider-web-search-trial.md`. Roam's tool uses the provider; the Codex script stays for the CLI. The Codex version of the Roam tool (`f7f2730`) is replaced on `feat/roam-web-search`; its open review points are gone with it.
