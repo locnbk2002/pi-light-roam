@@ -61,3 +61,31 @@ phone and desktop and needs no layout of its own.
 ## Questions
 
 1. Is it acceptable that archiving anything ends all of them? Telling sessions apart would need a watcher on each session.
+
+## Addition: after the review
+
+The branch now contains `feat/roam-approvals` (`b40a710`), and the review's points are fixed. Where this differs from the
+text above, this counts.
+
+- **Order right before a run:** plugin code and protected folders, the refuse switch, the session yes, then only this
+  machine's folder and file.
+- **Which yes:** a call runs by the one answer that allowed it. Taken back, also during the last lookup, it does not run,
+  and a second yes that matches does not save it.
+- **Folder of a command:** compared by its real place right before the run and after the question, also for "Allow once".
+- **Folder rules:** they count at every use, for each folder from the file up to the allowed one, and when the answer
+  arrives. A yes counts again once the secret or settings file is gone.
+- **At most 100** per session. After that the card offers only "Allow once" and says why.
+- **The list** looks again when it opens, on focus and when an entry comes or goes.
+- **The card** has two sentences and "More"; the buttons stand in one row at 390 px.
+- **A question lasts a day**, not a week, because a waiting call keeps its session's worker running.
+- **Operands:** known text that `xargs` or `parallel` turns into operands counts as part of the command. Unknown text goes
+  to the owner, unless the command only reads.
+- **`pi.json`:** allowed changes of one file run one after another within a session, so the second is refused as changed.
+- **Sweep:** a question that cannot be read no longer stops the others.
+
+Limits: two sessions that change the same `pi.json` in the same instant are told apart only by the look right before the
+change. Between the last look and the start, a take-back or a turned link is not seen. Common commands such as
+`rg -l x | xargs sed -i …` now ask the owner. Not tested on macOS or in the isolated test Pi.
+
+Tests at `HEAD`: `pnpm test` passes (4 sandbox, 294 kit, 639 Pi Roam, 1 policy); all 14 browser tests pass. New pictures:
+`session-question-more-*`, `session-full-phone`; the other `session-*` ones are renewed.
