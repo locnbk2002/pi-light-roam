@@ -4,24 +4,43 @@
 "Allow once" lets exactly that call run, once. The command rules of the Pi CLI apply in Roam, high-risk calls can only be
 allowed by the owner, and there is a tested way to empty all waiting calls before the kit is updated or removed.
 
-It is not ready to install yet: it still has to be merged with the newer gate on `feat/roam-guards`, which conflicts in
-six files (see "What the merge needs").
+It is now merged with the newer gate (`feat/roam-guards` at `0643241`), so one plugin has both parts.
 
-- Branch `feat/roam-approvals`, HEAD `5a837e6`, 13 local commits on top of `caf36dc`. Nothing was pushed or merged.
-- `pnpm test` passes: 290 kit tests and 492 for Pi Roam; the 10 browser tests are skipped there and pass when asked for.
-  `pnpm run typecheck` passes.
-- The first version (`be7e36f`) also worked in the isolated test Pi on port 8810, with the real `pi-roam` program and a
-  real sign-in. That was not repeated after the review fixes below.
-- **Not tested on macOS.**
+- Branch `feat/roam-approvals`, HEAD `f5e24f5`, local only. The merge commit is `25630f9`.
+- `pnpm test` passed at `45b7620`: 4 sandbox, 290 kit and 583 Pi Roam tests, and the policy test. Later commits change only
+  a browser test and one text on the card; `pnpm run typecheck` passes at HEAD. All 11 browser tests pass, in the sandbox.
+- **Not tested on macOS, and not yet in the isolated test Pi.**
+
+## Changed in the last round
+
+- **An unused yes and archiving.** Pi Roam writes the time of its last archive down in the archive's own commit. A yes that
+  is not newer counts for nothing, and the agent asks again. Nothing has to be watched. A yes given while a session sleeps,
+  or right before a restart, still counts. The time is in a table of Pi Roam that is not documented: the kit compares its
+  shape first, and when it is another one, calls that need a person are blocked.
+- **Installs.** `pip install` is the owner's unless the command itself proves a place in this project: a `pip` or `python` of
+  a virtual environment there, or `--target`, `--prefix` or `--root` leading there. The same mistake was in `uv pip`,
+  `python -m pipx`, `npm link` and `pnpm link`.
+- **Folders.** `find -execdir`, `cd -P` and links before `..` are followed as the shell does it, or are the owner's. In more
+  folders than can be looked at, changes by relative path are refused, with the reason.
+- **Refuse switch.** It has a number that only goes up; a drain compares it at every withdrawal. A question's deadline is
+  stored. Leftover questions are also looked for when a call ends.
+- **Archived sessions** are counted by the tool, not looked into. The README tells an update from a removal.
+- **The joined gate.** The refuse switch is asked first and again right before every locked tool, with the place and, for
+  files, the target. The card lists the names behind ids and each plugin with its changed files, or that it has no fixed
+  version. Writing plugin files in Pi Roam's own plugin folders still asks nobody.
+- **Data of older versions of this branch** is not converted. Those were never released; only the test Pi has some. Give it
+  a fresh data folder before the next trial.
+
+The sections below describe the state before this round where they differ.
 
 ## Fixed after the review of `be7e36f`
 
 | Finding | Now |
 |---|---|
 | 1. What the answer is for | An answer names the card's digest, and the server takes it only when that fits the content stored with the request. The task is part of the lookup, and an ended row answers nothing. Other plugins are trusted; the README says so. |
-| 2. Tools outside the wrapper | Nothing changed here: the newer gate covers it. |
+| 2. Tools outside the wrapper | Covered by the newer gate since the merge. |
 | 3. No reason to ask any more | A call that was asked about runs only through its answer. Otherwise it ends with "make the call again". |
-| 4. Archived after an unused yes | The server notices the archive, and the yes counts for nothing after a restore. Only while the kit is on. |
+| 4. Archived after an unused yes | The yes counts for nothing after a restore, also when the kit was off; see above. |
 | 5. Emptying | The switch is looked at again right before one of the four guarded tools starts. While it is on, the server writes down no new question and gives no answer. `resume` in between voids the result. "CONFIRMED" is gone; see below. |
 | 6. The card | Escapes cannot be mistaken for text, options stand apart, links show where they lead, "Allow once" works only after a long text was opened, and nobody is asked about more than 20,000 characters. |
 | 7. Who sees it | The README says that Viewers read the whole transcript. The kit's own list keeps one short line per call. |
@@ -138,21 +157,13 @@ are in the kit's `README.md`:
    answer.
 5. **`waiting-calls.mjs` talks to Roam's socket.** Roam documents the commands but not the format of the messages. If an
    update changes it, the tool fails with exit code 2 instead of guessing.
-6. **After a crash in the middle of an approved call,** Roam may repeat a tool that declares itself safe to repeat. The
-   four guarded tools are not among them.
-
-## What the merge needs
-
-`git merge-tree` reports conflicts in `approvals.ts`, `gate.ts`, `roam-settings.ts`, `test/world.ts`, `package.json` and
-`worker.ts`. When merging:
-
-- keep the newer gate's own checks, and add three things to it: the "refuse everything" check before all others, the
-  command rules after the guard scripts, and `approvals.ended` after each call
-- hand `risks`, `path` and `target` over with each question, and keep `approvals.unasked` for calls that need nobody
-- look at the refusal before the start of every tool it wraps, not only the four
-- show the names of the things a call mentions (`things` in the newer gate) on the card; today it shows the submitted ids
-- include `hosts/roam/approvals/test` in the sandboxed `test:roam`
-- check that asking fits the newer gate's 5-second limit for looking up an answer
+6. **A server that hangs for good** ends a waiting call after about five seconds without an answer. The call does not run,
+   and the agent has to ask again. A server that is only slow or restarts does not do this.
+7. **An archive of something else** in the moment between a yes and its call costs one more question. So does a computer
+   clock that was set back, until it has caught up.
+8. **An `apply` that waits over a restart** ends, because the restart loads the code by itself.
+9. **After a crash in the middle of an approved call,** Roam may repeat a tool that declares itself safe to repeat. The
+   tools the gate knows are not among them.
 
 ## Evidence
 
@@ -187,6 +198,6 @@ are in the kit's `README.md`:
 None. Both earlier ones are answered: installing for the whole machine is the owner's, and `ssh` keeps asking.
 
 Status: DONE_WITH_CONCERNS
-Summary: The review's findings on approvals, command rules and emptying are fixed, tested and committed locally.
-Concerns/Blockers: The merge with the newer gate is still to do; macOS is untested; the fixes have not run in the isolated
-test Pi; an agent's script runs as Roam's own user and could get itself an owner sign-in.
+Summary: Approvals and the newer gate are one plugin now, tested together and committed locally.
+Concerns/Blockers: macOS and the isolated test Pi are untested; an agent's script runs as Roam's own user and could get
+itself an owner sign-in.
