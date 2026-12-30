@@ -39,6 +39,5 @@ When work continues:
 ## Lockout fix, for the next kit release (user's decision, 30 December)
 A broken `package.json` (merge markers) kept the guard scripts from starting, so every call was refused. Fixed for the CLI on branch `fix/guards-start-with-broken-package-json` (worktree `-guard-start`), reviewed by GPT-6.2 Sol. The Roam side (`hosts/roam/guards/guard-process.ts`) still needs its own version after the merge: `MachineProcesses.start` has no folder option, so a small trusted launcher must start Node in the kit's folder and hand over the real one, and fail closed.
 
-## Web search in Roam: waiting for the user's decision (30 December)
-Built with Codex at `f7f2730` (`feat/roam-web-search`), on hold. The user asked why it does not use Roam's OpenAI provider. That looks possible: a plugin tool can send its own request through `api.models` and add OpenAI's search in `onPayload`. Proposed: one real trial in the test Pi. If it works, Roam uses the provider and the Codex script stays for the CLI.
-If Codex stays, fix first (review of `f7f2730`): refuse when the program cannot be pinned; check and run the same pinned program with one resolver, npm launcher included; a refusal text without paths.
+## Web search in Roam: through the OpenAI provider (30 December)
+The user asked for a trial, and it worked: see `plans/reports/261230-2205-provider-web-search-trial.md`. Roam's tool uses the provider; the Codex script stays for the CLI. The Codex version of the Roam tool (`f7f2730`) is replaced on `feat/roam-web-search`; its open review points are gone with it.

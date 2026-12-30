@@ -201,3 +201,18 @@ Status: DONE_WITH_CONCERNS
 Summary: Approvals and the newer gate are one plugin now, tested together and committed locally.
 Concerns/Blockers: macOS and the isolated test Pi are untested; an agent's script runs as Roam's own user and could get
 itself an owner sign-in.
+
+## Fixes after the combined review (30 December 2026)
+
+The four findings and the small follow-ups are fixed on `feat/roam-approvals`, in five local commits on top of `f5e24f5`: `90bc81d`, `e195188`, `d5c0b7f`, `bf4d3b9`, `b40a710`.
+
+- **One reader of shell commands.** `rules/check-command.ts` reports every program a command runs, with its words, folders and output files. `roam-settings.ts` judges those, and its own splitter is gone. A write into the guards is refused from every folder form, also when only the shell knows the folder or the end of the name and what is known leads there.
+- **The file look comes last.** The refuse switch and the plugin code are looked up first, then the place. `read`, `write` and `edit` open the place that was looked at, and their messages still name the submitted path.
+- **`uv pip install`, `sync` and `uninstall`** are the owner's unless the command names an environment or folder in the project.
+- **A waiting call ends at its stored deadline.** The session's worker looks every minute for stored answers whose signal got lost. The look is in the worker because Durable closes a signal's key for good once a sleep on it ends by time.
+
+Verdicts that changed for the protected places: stricter for `env -C`, `make -C` and similar forms, for `sudo rm` and `env rm` of a folder above the guards, and for names whose end is a variable. Milder, because they were false alarms: comments, commit messages in a here-document, a here-document that only writes a file, `if` and `$((…))` in a protected folder, a folder already left, and `cd link/..`.
+
+**Cost:** a call that waits keeps its session's worker process running, for up to a week. Pi Roam does that for every sleep with a time.
+
+**Tests:** `pnpm run typecheck` and `pnpm test` pass (4 sandbox, 290 kit, 595 Pi Roam and 1 policy test); all 11 browser tests pass in Brave. An earlier full run under heavy load had three failures that did not recur. Not tested on macOS.
