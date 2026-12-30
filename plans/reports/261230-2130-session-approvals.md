@@ -78,14 +78,15 @@ text above, this counts.
 - **The list** looks again when it opens, on focus and when an entry comes or goes.
 - **The card** has two sentences and "More"; the buttons stand in one row at 390 px.
 - **A question lasts a day**, not a week, because a waiting call keeps its session's worker running.
-- **Operands:** known text that `xargs` or `parallel` turns into operands counts as part of the command. Unknown text goes
-  to the owner, unless the command only reads.
+- **Operands:** known text that `xargs` or `parallel` turns into operands counts as part of the command. For unknown
+  text see the last line.
 - **`pi.json`:** allowed changes of one file run one after another within a session, so the second is refused as changed.
 - **Sweep:** a question that cannot be read no longer stops the others.
 
 Limits: two sessions that change the same `pi.json` in the same instant are told apart only by the look right before the
-change. Between the last look and the start, a take-back or a turned link is not seen. Common commands such as
-`rg -l x | xargs sed -i …` now ask the owner. Not tested on macOS or in the isolated test Pi.
+change. Between the last look and the start, a take-back or a turned link is not seen. Not tested on macOS or in the isolated test Pi.
 
 Tests at `HEAD`: `pnpm test` passes (4 sandbox, 294 kit, 639 Pi Roam, 1 policy); all 14 browser tests pass. New pictures:
 `session-question-more-*`, `session-full-phone`; the other `session-*` ones are renewed.
+
+Later simplified: names given to `xargs` or `parallel` are only judged as operands, however they are placed; unknown ones ask the command's own question, so `rg -l x | xargs sed -i …` is ordinary and can be allowed for the session (`pnpm test` passes, 641 Pi Roam tests).
