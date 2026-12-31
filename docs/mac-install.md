@@ -99,15 +99,18 @@ does not end so, leave Pi stopped. Your data is in the folder `Pi` inside the on
    cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh install
    ```
 
-2. **You.** Open Pi and run the probe (part 3). Do not work before it has passed.
-3. **You.** Wait until Settings, **Plugins** shows **Models** without an error. Then do the settings (part 4).
+2. **You.** Open Pi and connect **your own Claude account**, because no session starts without a model. "Global" is the gear in
+   the sidebar: there **+ New**, **Model provider**, Anthropic, **Anthropic (Claude Pro/Max)**. Check that the browser shows
+   *your* account before you agree. Name it, for example `Claude Loc`, and choose **Make**.
+3. **You.** Run the probe (part 3), with a model of this account. Do no other work before it has passed.
+4. **You.** Wait until Settings, **Plugins** shows **Models** without an error. Then do the settings (part 4).
 
 ## 3. The probe: do the guards work?
 
 **You.** This is a chat message in the Pi Roam app, not a Terminal command: Terminal only says "command not found". Start a
-**new** session and write: "Run `pi-light-kit-gate-probe` with bash." Then open the `bash` call in the chat
-and read the result **there**. What the agent writes about it does not count, because an agent can be wrong. If there is no
-such call, ask again.
+**new** session, choose a model in it, and write: "Run `pi-light-kit-gate-probe` with bash." Then open the `bash` call in the
+chat and read the result **there**. What the agent writes about it does not count, because an agent can be wrong. If there is
+no such call, ask again.
 
 | Result of the call | Meaning |
 |---|---|
@@ -115,7 +118,7 @@ such call, ask again.
 | The same, but it names missing parts | Not safe. Stop Pi, then part 8 |
 | "command not found" | **Nothing checks this agent.** Stop Pi, then part 8 |
 | "every call is refused at the moment" | The guards work, but `waiting resume` from part 5 is still missing |
-| The session does not start | The kit is broken. Stop Pi, then part 8 |
+| The session does not start, although a model is chosen | The kit is broken. Stop Pi, then part 8 |
 
 ## 4. Settings, once
 
@@ -125,18 +128,16 @@ All of this is **You**, in Pi. "Global" is the gear in the sidebar.
    lock. You can still use terminals yourself.
 2. **Prompt templates:** nothing to do. Global, **Prompt templates** must show both switches off and "Set by device
    policy". If it does not, stop and ask.
-3. **Your own Claude account.** Global, **+ New**, **Model provider**, Anthropic, **Anthropic (Claude Pro/Max)**. Check that the
-   browser shows *your* account before you agree. Name it, for example `Claude Loc`, and choose **Make**.
-4. **Model list.** Global, **Model list**: add Claude Opus 5.6 of your new account first, then GPT-6.2 Sol. The arrows
+3. **Model list.** Global, **Model list**: add Claude Opus 5.6 of your new account first, then GPT-6.2 Sol. The arrows
    change the order.
-5. **Session defaults.** Global, **Session defaults**: choose a real model such as Opus 5.6 or GPT-6.2 Sol. Never choose
+4. **Session defaults.** Global, **Session defaults**: choose a real model such as Opus 5.6 or GPT-6.2 Sol. Never choose
    "Chat Latest": OpenAI refuses it with a ChatGPT sign-in.
-6. **Remove "Anthropic Team".** First send "Reply with OK" in a new session on your own Claude account. If that works,
+5. **Remove "Anthropic Team".** First send "Reply with OK" in a new session on your own Claude account. If that works,
    open "Anthropic Team" in Global, then ⋯ and **Delete**. Old sessions that used it need another model afterwards.
-7. **Web search.** Ask a session on GPT-6.2 Sol: "Search the web for today's Node.js release." Then ask the same in a
+6. **Web search.** Ask a session on GPT-6.2 Sol: "Search the web for today's Node.js release." Then ask the same in a
    session on Claude. Both answers must name sources. On Claude, the search runs through your OpenAI account.
 
-8. **Skill scripts.** Ask a session: "Run `node ~/.config/pi/skills/kit/docs-seeker/scripts/detect-topic.js "How does DNS
+7. **Skill scripts.** Ask a session: "Run `node ~/.config/pi/skills/kit/docs-seeker/scripts/detect-topic.js "How does DNS
    work?"` with bash." It must run **without a card** and show `isTopicSpecific`. A card is not dangerous, but tell us: this
    was tried on Linux only.
 

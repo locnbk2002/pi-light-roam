@@ -49,10 +49,11 @@ start it only when no agent has work left. Later starts use the copy that is the
 mkdir -p ~/.config/pi/skills && ln -sfn "$HOME/Library/Application Support/Pi/pis/default/plugin-sources/git-pi-light-kit-y7qbkyrgklvqy/skills" ~/.config/pi/skills/kit
 ```
 
-**4. Check the guards** before you give an agent work. If you come from the strict way, run `waiting resume` first, one of its
-guide's short commands: every call is still refused. Then send an agent in a new session the message
-`Run pi-light-kit-gate-probe with bash` and open the call: the result must say that it "found every part of the gate".
-"command not found" means that **nothing checks the agents**: stop the Pi.
+**4. Check the guards** before you give an agent work. No session starts without a model, so if the Pi has none yet, connect
+an account first: the gear in the sidebar, **+ New**, **Model provider**. If you come from the strict way, run
+`waiting resume`, one of its guide's short commands: every call is still refused. Then start a new session, choose a model
+in it, send the message `Run pi-light-kit-gate-probe with bash` and open the call: the result must say that it "found every
+part of the gate". "command not found" means that **nothing checks the agents**: stop the Pi.
 
 `pi-light-roam` brings two plugins, the model list and the [CLI sync](../plugins/cli-sync/README.md). The sync starts at
 once and gives the pi CLI's sessions of the last 7 days a Pi Roam session; switch it off in Settings, Plugins, if you don't
