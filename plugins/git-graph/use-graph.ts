@@ -1,0 +1,252 @@
+// What the page holds of one repository's history (`useGraph`): the rows loaded so far, where the repository stands, and
+// the ways to load more. It asks again by itself while it shows, so a commit made by an agent, or in a terminal, appears
+// without a press; and at once when a turn of the conversation ends.
+//
+// Its calls run one after another, so an older answer never lands over a newer one. All rows shown belong to one state
+// of the branches: when they moved, the rows are read again, as many as before, and only then replaced.
+
+import { BACKGROUND_CONTEXT, type Context, type SessionId, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { useErrorText } from "@earendil-works/pi-roam/v1/web";
+import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { PAGE_MAX, type Row, type State } from "./contract.ts";
+import type { Repo } from "./repo.ts";
+
+/** How many rows are read at first, and at each step down. */
+const STEP = 200;
+
+/** How long the page waits between two looks at the repository, at least. */
+const PAUSE_MS = 5000;
+
+/** Looking takes at most this part of the time, so a slow repository is asked less often. */
+const SHARE = 10;
+
+/** The rows of one state of the branches. `next`: where older ones start, if there are any. */
+export type Listing = {
+	readonly state: State;
+	readonly rows: readonly Row[];
+	readonly next: number | undefined;
+	/** Whether HEAD is in this history. */
+	readonly head: boolean;
+};
+
+export type Graph = {
+	readonly listing: Listing | undefined;
+	/** Why the last look failed; the rows before stay. */
+	readonly error: string | undefined;
+	/** Whether older rows are being read. */
+	readonly loading: boolean;
+	/** Reads the next older rows. */
+	older(): void;
+	/** Reads older rows until commit `hash` is among them; answers whether it is. */
+	until(hash: string): Promise<boolean>;
+};
+
+/**
+ * The history of `repo` in `branches` (all without). `shows` says whether a person can see it now. At each change of
+ * `moment` it looks at once.
+ */
+export function useGraph(
+	repo: Repo,
+	branches: readonly string[] | undefined,
+	moment: string,
+	shows: () => boolean,
+): Graph {
+	const errorText = useErrorText();
+	const [listing, setListing] = useState<Listing>();
+	const [error, setError] = useState<string>();
+	const [loading, setLoading] = useState(false);
+	const tell = useEffectEvent((failure: unknown) => setError(errorText(failure)));
+	const visible = useEffectEvent(shows);
+	const reader = useRef<Reader>(undefined);
+
+	useEffect(() => {
+		const stop = new AbortController();
+		const own = new Reader(repo, branches, withAbortSignal(stop.signal, BACKGROUND_CONTEXT), {
+			shown: setListing,
+			failed: (failure) => {
+				if (!stop.signal.aborted) tell(failure);
+			},
+			worked: () => {
+				if (!stop.signal.aborted) setError(undefined);
+			},
+			loading: setLoading,
+		});
+		reader.current = own;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const look = async () => {
+			const started = performance.now();
+			if (visible()) await own.look();
+			if (stop.signal.aborted) return;
+			timer = setTimeout(look, Math.max(PAUSE_MS, (performance.now() - started) * SHARE));
+		};
+		void own.reload().then(() => {
+			if (!stop.signal.aborted) timer = setTimeout(look, PAUSE_MS);
+		});
+		return () => {
+			stop.abort();
+			clearTimeout(timer);
+		};
+	}, [repo, branches]);
+
+	const seen = useRef(moment);
+	useEffect(() => {
+		if (seen.current === moment) return;
+		seen.current = moment;
+		void reader.current?.look();
+	}, [moment]);
+
+	return useMemo(
+		() => ({
+			listing,
+			error,
+			loading,
+			older: () => void reader.current?.older(),
+			until: async (hash) => (await reader.current?.until(hash)) ?? false,
+		}),
+		[listing, error, loading],
+	);
+}
+
+/** Where a reader tells what it read. */
+type Told = {
+	shown(listing: Listing): void;
+	failed(failure: unknown): void;
+	worked(): void;
+	loading(is: boolean): void;
+};
+
+/** The calls about one repository and choice of branches, one at a time. */
+class Reader {
+	readonly #repo: Repo;
+	readonly #branches: { readonly branches?: string[] };
+	readonly #context: Context;
+	readonly #told: Told;
+	#listing: Listing | undefined;
+	#last: Promise<unknown> = Promise.resolve();
+	#older: Promise<boolean> | undefined;
+
+	constructor(repo: Repo, branches: readonly string[] | undefined, context: Context, told: Told) {
+		this.#repo = repo;
+		this.#branches = branches === undefined ? {} : { branches: [...branches] };
+		this.#context = context;
+		this.#told = told;
+	}
+
+	/** Reads as many rows as there are now anew. */
+	reload(): Promise<boolean> {
+		return this.#turn(() => this.#read(this.#listing?.rows.length ?? 0));
+	}
+
+	/** Asks where the repository stands, and reads the rows again only if the branches moved. */
+	look(): Promise<boolean> {
+		return this.#turn(async () => {
+			const state = await this.#state();
+			const known = this.#listing;
+			if (known === undefined || known.state.mark !== state.mark) return this.#read(known?.rows.length ?? 0);
+			if (known.state.changes !== state.changes || known.state.changesMark !== state.changesMark)
+				this.#show({ ...known, state });
+		});
+	}
+
+	/** Reads the next older rows; asked again meanwhile, it is the same reading. */
+	older(): Promise<boolean> {
+		this.#older ??= this.#turn(() => this.#more(STEP)).finally(() => {
+			this.#older = undefined;
+		});
+		return this.#older;
+	}
+
+	async until(hash: string): Promise<boolean> {
+		const found = () => this.#listing?.rows.some((row) => row.hash === hash) ?? false;
+		await this.#turn(async () => {
+			while (!found() && this.#listing?.next !== undefined) await this.#more(PAGE_MAX);
+		});
+		return found();
+	}
+
+	/** Runs `work` after everything asked before it; answers whether it worked. */
+	#turn(work: () => Promise<void>): Promise<boolean> {
+		const mine = this.#last.then(async () => {
+			this.#context.abortSignal?.throwIfAborted();
+			await work();
+		});
+		const told = mine.then(
+			() => {
+				this.#told.worked();
+				return true;
+			},
+			(failure: unknown) => {
+				this.#told.failed(failure);
+				return false;
+			},
+		);
+		this.#last = told;
+		return told;
+	}
+
+	#state(): Promise<State> {
+		return this.#repo.graph.status(this.#repo.at, this.#context);
+	}
+
+	#page(state: State, skip: number, limit: number) {
+		const ask = { ...this.#repo.at, ...this.#branches, mark: state.mark, skip, limit };
+		return this.#repo.graph.log(ask, this.#context);
+	}
+
+	/** Reads at least `count` rows from the top. */
+	async #read(count: number): Promise<void> {
+		for (;;) {
+			const state = await this.#state();
+			let read: Listing | "moved" = { state, rows: [], next: 0, head: false };
+			while (read !== "moved" && read.next !== undefined && read.rows.length < Math.max(1, count))
+				read = await this.#after(read, Math.min(PAGE_MAX, Math.max(STEP, count - read.rows.length)));
+			// The branches moved while it read: from the top again.
+			if (read !== "moved") return this.#show(read);
+		}
+	}
+
+	async #more(limit: number): Promise<void> {
+		const known = this.#listing;
+		if (known?.next === undefined) return;
+		this.#told.loading(true);
+		try {
+			const read = await this.#after(known, limit);
+			if (read === "moved") await this.#read(known.rows.length + limit);
+			else this.#show(read);
+		} finally {
+			this.#told.loading(false);
+		}
+	}
+
+	/** `listing` with up to `limit` more commits. */
+	async #after(listing: Listing, limit: number): Promise<Listing | "moved"> {
+		const page = await this.#page(listing.state, listing.next!, limit);
+		if (page.kind === "moved") return "moved";
+		return { state: listing.state, rows: [...listing.rows, ...page.rows], next: page.next, head: page.head };
+	}
+
+	#show(listing: Listing): void {
+		this.#context.abortSignal?.throwIfAborted();
+		this.#listing = listing;
+		this.#told.shown(listing);
+	}
+}
+
+/** What is read of the session's agent: its conversations and whether they run. */
+const CONVERSATIONS = ["conversations"] as const;
+
+/** How many turns of `conversation` ended since the caller mounted. */
+export function useTurnEnds(session: SessionId, conversation: ConversationKey): number {
+	const agent = useSessionAgent(session, CONVERSATIONS);
+	const rows = agent.kind === "ready" ? agent.held.data.conversations.rows : undefined;
+	const busy = rows?.find((row) => row.conversation === conversation)?.run.kind === "busy";
+	const [ends, setEnds] = useState(0);
+	const before = useRef(busy);
+	useEffect(() => {
+		if (before.current && !busy) setEnds((count) => count + 1);
+		before.current = busy;
+	}, [busy]);
+	return ends;
+}
