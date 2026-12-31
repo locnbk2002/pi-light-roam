@@ -5,8 +5,8 @@ commits, with their files and diffs. It is only for looking. Nothing in it chang
 
 ## Use it
 
-Open a session, press **+** beside a pane's tabs and choose **Git graph**. It opens beside the chat. Move or widen its pane
-like any other, or zoom it to the whole width (`Cmd+;` or `Ctrl+;`, then `z`). On a phone it is a tab of its own.
+Open a session, press **+** beside a pane's tabs and choose **Git graph**. It opens beside the chat. Move or widen its
+pane like any other, or zoom it to the whole width (`Cmd+;` or `Ctrl+;`, then `z`). On a phone it is a tab of its own.
 
 | To | Do |
 |---|---|
@@ -19,10 +19,15 @@ like any other, or zoom it to the whole width (`Cmd+;` or `Ctrl+;`, then `z`). O
 | Copy a hash or a name | The copy button in the commit's details, or beside the current branch |
 | Look at another repository or worktree | The list at the top. It shows only where there is more than one |
 
+- With the keyboard, the arrow keys move through the commits, Enter or Space opens the one you are at, and Shift+Enter
+  compares it with the open one.
 - The list of repositories holds the one the session's folder is in, those right below that folder, and their worktrees.
-  It does not search deeper.
-- Older commits load while you scroll.
-- It looks again when an agent's turn ends and every few seconds while you see it, so new commits appear by themselves.
+  It does not search deeper, and stops after 100 repositories or about 10 seconds.
+- Older commits load while you scroll. **Go to HEAD**, and going to a parent or a commit you found, reads at most 20,000
+  older commits at once. You can cancel it, or go again to read on.
+- It looks again when an agent's turn ends and every few seconds, but only while you see it. New commits and new edits
+  appear by themselves.
+- At most 12 lines are drawn apart. A row with more says how many, for example **+3**.
 - A merge is compared with its first parent.
 - A stash stands right above the commit it was made on.
 
@@ -31,28 +36,44 @@ like any other, or zoom it to the whole width (`Cmd+;` or `Ctrl+;`, then `z`). O
 People in the session who may see its files there. Each question to the server checks that again.
 
 - With **Use** of the machine: every repository on it, as in Pi Roam's Files.
-- With **Read** alone: only a repository that lies in the session's folders with all its history. A worktree there whose
-  main repository is elsewhere is refused, because the graph would show that one's history too.
+- With **Read** alone: only a repository that lies in the session's folders with all its history. One that keeps history
+  elsewhere is refused, because the graph would show that too: a worktree of a repository outside, or one that borrows
+  commits from outside (Git's alternates). They also see only commits the graph has, not one taken back since.
 
-**Whoever sees the graph sees the whole history**, also what was deleted later.
+**Whoever sees the graph sees the whole history**, also what was deleted later. When someone loses the right, the graph
+goes from their page at the next look, within seconds.
 
 Agents do not get it: they run Git themselves.
 
 ## What it runs
 
-Git, on the session's machine, 2.31 or newer. A repository's configuration can name programs, and names and messages can
+Git, on the session's machine, 2.32 or newer. A repository's configuration can name programs, and names and messages can
 hold anything, so:
 
-- Git runs without hooks, external diffs, text converters, filters, file system monitors, signature checks, pagers and
-  prompts, and fetches nothing. Because filters are off, a file kept with one (Git LFS) can show as changed on
-  disk when only its time changed.
+- For each question the server makes a small Git folder of its own in the machine's temporary folder, and removes it
+  after the answer. In there are only the server's own configuration and the branches as they were at that moment. Files
+  on disk are read only from there, so Git sees no filter that the repository or your own Git configuration names, also
+  not one added in that moment.
+- Because filters are off, a file kept with one (Git LFS) can show as changed on disk when only its time changed.
+- Git runs without hooks, external diffs, text converters, file system monitors, signature checks, pagers and prompts,
+  and fetches nothing.
 - It takes no lock and does not write the index, so it is never in the way of an agent's Git command.
 - The server takes only hashes and names the repository knows. Nothing from the page can become an option of Git.
 - Each command has 15 seconds and a limit for what it prints. The page says where something was cut.
-- All text of a repository is shown as text.
+- All text of a repository is shown as text. A character you could not see, such as one that turns the writing
+  direction, has a sign in its place, for example `⟨U+202E⟩`. Copying gives the original.
 
-Limits: 3,000 files in a commit or comparison, 1 MB for one diff, 100 stashes, 100 results in a search, 2,000 branches to
-choose from. In a repository with a very long history, `git commit-graph write --reachable` makes the pages load faster.
+What this does not cover:
+
+- A program that runs under the same account as Pi Roam's Git could change that temporary folder while a question is
+  answered. It could also change that account's files or programs directly, so this gives it nothing new, unless it is
+  confined to the temporary folder.
+- For people with Read alone, the server checks where the history is before and after each answer. A program on the
+  machine that swaps the repository and swaps it back within one answer is not noticed.
+
+Limits: 3,000 files in a commit or comparison, 1 MB for one diff, 100 stashes, 100 results in a search, 2,000 branches
+to choose from. In a repository with a very long history, `git commit-graph write --reachable` makes the pages load
+faster.
 
 ## Switch it off
 
@@ -62,15 +83,15 @@ Settings, Plugins, **Git graph**. It needs no other plugin of this repository, a
 
 Looked at on 2027-01-01, with Pi Roam 1.12:
 
-- **Pi Roam's own Changes pane** (`pi.vcs`) shows one branch back to its base, at most 200 commits, without other branches,
-  tags, stashes or merges. Its server cannot be asked for more, so its data could not be reused.
-- **Pi Roam's API** gives the pane beside the chat, the conversation's folder, the connection to its machine and the rule
-  for who may see files there. All of that is reused, so the graph behaves like Files and Changes.
+- **Pi Roam's own Changes pane** (`pi.vcs`) shows one branch back to its base, at most 200 commits, without other
+  branches, tags, stashes or merges. Its server cannot be asked for more, so its data could not be reused.
+- **Pi Roam's API** gives the pane beside the chat, the conversation's folder, the connection to its machine and the
+  rule for who may see files there. All of that is reused, so the graph behaves like Files and Changes.
 - **A finished plugin**: none among the 226 npm packages with the keyword `pi-roam-plugin`, the 336 GitHub repositories
   with that topic, and the community directory's Git category. The nearest, `roman.jj`, draws the graph of Jujutsu
   repositories.
-- **A library for the lines** was not needed: `lanes.ts` lays them out in a few dozen lines. All of this plugin was written
-  for it.
+- **A library for the lines** was not needed: `lanes.ts` lays them out in a few dozen lines. All of this plugin was
+  written for it.
 
 ## Test it
 
