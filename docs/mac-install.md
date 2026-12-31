@@ -1,7 +1,8 @@
 # The kit in Pi Roam on the Mac mini
 
-This puts the guards, the skills and the model list into your Pi Roam. They go into folders that belong to the system
-(root), so no agent can change or switch them off.
+This puts the kit, with the guards and the skills, into your Pi Roam. It goes into a folder that belongs to the system
+(root), so no agent can change it and nobody can switch it off. The optional plugins, such as the model list, are not part
+of it: Pi fetches them from GitHub, and each has a switch (part 4).
 
 - **You:** only you can do this step, because it needs your password, a sign-in or a look at the app.
 - **SSH:** somebody can do this for you over SSH, after your yes.
@@ -71,6 +72,8 @@ does not end so, leave Pi stopped. Your data is in the folder `Pi` inside the on
    ```
 
 3. **You.** Let your agents finish. Then **stop Pi** and **back up**, as above.
+4. **You or SSH.** If Pi gets the kit from GitHub until now, take the entry with `pi-light-kit` out of
+   `~/.config/pi/server/default/pi.json`. The one with `pi-light-roam` can stay.
 
 ## 2. Install
 
@@ -100,7 +103,18 @@ such call, ask again.
 
 ## 4. Settings, once
 
-All of this is **You**, in Pi. "Global" is the gear in the sidebar.
+**First the optional plugins. You or SSH**, while Pi is stopped: `~/.config/pi/server/default/pi.json` must list this
+repository, and only this one. If the file is not there yet, this is all of it:
+
+```json
+{ "plugins": { "sources": ["git:github.com/locnbk2002/pi-light-roam"] } }
+```
+
+Pi fetches them when it opens next, and all of them are on at once. This needs `git` and `npm` on the Mac. What they are,
+and how to switch single ones off, update them and go back, is in [install-from-github.md](install-from-github.md); none of
+it needs `sudo`.
+
+The rest is **You**, in Pi. "Global" is the gear in the sidebar.
 
 1. **Terminals off.** Global, **Terminal tools**: switch off every tool. The guards refuse them anyway, so this is a second
    lock. You can still use terminals yourself.
@@ -137,6 +151,10 @@ A new version comes with a new copy of the script, tried on the laptop first. **
 | 7 | You | Open Pi. In a new session, ask for the command `true` with bash. The **result of the call** must say that every call is refused at the moment |
 | 8 | You or SSH | `waiting resume`, then the probe (part 3) with the new version number |
 
+**When the model list was still installed together with the kit** (the version `check` shows has `-models-` in its name),
+`update` takes it out. So after step 6, before you open Pi, add the optional plugins to `pi.json` as in part 4. Before the
+update Pi refuses them. Your list is there again when Pi has fetched them.
+
 **If the script was interrupted** (install, update, rollback or remove), leave Pi stopped and run `check`. When it speaks of
 another run, it also names the command that clears this. Then compare the installed version it shows:
 
@@ -147,7 +165,10 @@ After an interrupted `remove`, always run `remove` again until it says "Done" or
 
 ## 6. Go back to the version before
 
-Do steps 1 to 5 of part 5, **stop Pi**, **back up**, then:
+Do steps 1 to 5 of part 5, **stop Pi** and **back up**. When the version before has `-models-` in its name, it brings the
+model list itself: take the entry with `pi-light-roam` out of `~/.config/pi/server/default/pi.json`, because Pi does not
+start with two of them. The script stops when you forget it. It cannot see a source you added on the page **Plugins**:
+remove that one there, before you stop Pi. Then:
 
 ```sh
 cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh rollback
@@ -183,6 +204,7 @@ A broken kit stops new sessions on purpose, so that no agent works without guard
 ### After an update: go back
 
 1. **You.** **Back up**, then run `sudo bash scripts/mac-install.sh rollback`. When it asks for CHECKED, type **BROKEN**.
+   When it stops because of `pi.json`, do what it says and run it again.
 2. **You.** Open Pi. If calls are refused, run `waiting resume`.
 3. **You.** Run the probe. It must pass and name the older version. For "newer than the code's", see part 6.
 

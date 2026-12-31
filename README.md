@@ -8,7 +8,7 @@
 | [`plugins/cli-sync`](plugins/cli-sync/README.md) | `locbt.cli-sync`: sessions of the pi CLI and Pi Roam in step, both ways. With an extension for the CLI |
 | `scripts/test-pi.sh` | A throwaway Pi on `127.0.0.1:8810`, separate from your own Pi |
 | `scripts/link-skills.mjs` | Links the pi-light kit's skills into Pi Roam |
-| `scripts/mac-install.sh` | Installs the kit and the models plugin on the Mac mini, for root alone. Guide: [docs/mac-install.md](docs/mac-install.md) |
+| `scripts/mac-install.sh` | Installs the kit on the Mac mini, for root alone. Guide: [docs/mac-install.md](docs/mac-install.md) |
 
 Roam only finds plugins listed under `chord.plugins` in `package.json`; a new folder must be added there.
 
@@ -36,15 +36,23 @@ and delete that folder.
 
 ## Install from GitHub
 
-Pi Roam fetches and updates both plugins itself: [docs/install-from-github.md](docs/install-from-github.md).
+Pi Roam fetches and updates the kit and these plugins itself: [docs/install-from-github.md](docs/install-from-github.md).
+The kit is what protects you. Every plugin here is optional and has a switch of its own.
 
-## Install on the Mac mini, for root alone
+Pi Roam runs `npm install` in its copy, without the development packages. So that copy holds no Pi Roam in `node_modules`,
+and the rule above about them does not matter there.
 
-The owner's guide is [docs/mac-install.md](docs/mac-install.md). For a new version, change the pins at the top of
-`scripts/mac-install.sh` (`KIT_TAG`, `KIT_COMMIT`, `MODELS_COMMIT`) and run the tests. They install, update, roll back and
-remove on a small system of their own, where files really belong to root, without any right on this machine. That needs
-`unshare` with user namespaces. The last two start Pi Roam with the real kit from `../pi-light-kit`, or from
-`PI_LIGHT_KIT=<checkout>`; without one they are skipped. Tested together: kit 0.15.0 and Pi Roam 1.12.0.
+## Install the kit on the Mac mini, for root alone
+
+The owner's guide is [docs/mac-install.md](docs/mac-install.md). Only the kit is in the device policy, because Pi Roam lets
+nobody switch off a plugin from there; these plugins still come from GitHub. For a new version, change the pins at the top
+of `scripts/mac-install.sh` (`KIT_TAG`, `KIT_COMMIT`) and run the tests.
+
+They install, update, roll back and remove on a small system of their own, where files really belong to root, without any
+right on this machine. That needs `unshare` with user namespaces, npm beside Node, and the history of this repository. The
+last ones start Pi Roam with the real kit from `../pi-light-kit`, or from `PI_LIGHT_KIT=<checkout>`, and also let it fetch
+both repositories from local copies, as if from GitHub. Without a checkout of the kit they are skipped. Tested together:
+kit 0.15.0 and Pi Roam 1.12.0.
 
 ## Link the kit's skills
 

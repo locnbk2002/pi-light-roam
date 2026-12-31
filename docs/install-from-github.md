@@ -1,7 +1,7 @@
 # Install and update from GitHub
 
-Pi Roam can fetch the kit and this repository's plugins from GitHub and update them with a button. This is the simple way for a Pi with one owner.
-[mac-install.md](mac-install.md) describes the strict one, where the plugins belong to root.
+Pi Roam can fetch the kit and this repository's plugins from GitHub and update them with a button. This is the simple way
+for a Pi with one owner. [mac-install.md](mac-install.md) describes the strict one, where the kit belongs to root.
 
 | | From GitHub | For root alone |
 |---|---|---|
@@ -11,6 +11,11 @@ Pi Roam can fetch the kit and this repository's plugins from GitHub and update t
 | The kit does not load | **agents work without guards** | new sessions do not start |
 
 ## Install
+
+Pi Roam runs `git` and `npm` for this, so both must be on the computer; the Mac app brings no npm. Without npm it installs
+neither, says "installing its dependencies failed", and **works without guards**.
+
+If the kit is installed the strict way, take that out first (part 7 of its guide). Pi Roam refuses a second one.
 
 List both in the Pi's own `pi.json`, while the Pi is stopped. On the Mac that is `~/.config/pi/server/default/pi.json`:
 
@@ -52,3 +57,19 @@ pi install git:github.com/locnbk2002/pi-light-roam
 3. For the CLI's extension: `pi update git:github.com/locnbk2002/pi-light-roam`, then `/reload` in CLIs that are open.
 
 All follow the branch `main`. To go back, or to stay at a version, name a tag in `pi.json`: `git:github.com/locnbk2002/pi-light-kit@v0.15.0`.
+
+## The optional plugins
+
+The kit holds what protects you. Everything in this repository is optional. It is one entry in `pi.json` and has one update
+button, but each of its plugins has a switch of its own:
+
+- **Off and on:** Settings, Plugins, the switch at the plugin. The guards work the same either way. What a plugin stored
+  stays, so the model list is there again when you switch its plugin back on.
+- **After an update,** each switch stays as it was. A plugin that is new in this repository is **on** at once. Look at the
+  list after an update, and switch off what you do not want.
+- **To go back,** name a tag of this repository, for example `git:github.com/locnbk2002/pi-light-roam@v0.1.1`. Pi Roam takes
+  the change in `pi.json` while it runs. All plugins go back together, and one that this version does not have yet is gone.
+  Without the tag it follows `main` again. When only one plugin makes trouble, switching it off is enough.
+- **The model list stays** when its plugin comes from another place than before: from the device policy, from a folder or
+  from GitHub. Pi Roam keeps it under the plugin's name. But list the plugin in one place only: Pi Roam refuses a second one
+  of the same name.
