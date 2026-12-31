@@ -341,21 +341,22 @@ class Scanner {
 	}
 
 	/**
-	 * Puts a session that an earlier version left in Pi itself into its folder's project, once; not into one that someone
-	 * besides the owner has a role in: the move would let them read what was said before.
+	 * Puts a session that an earlier version left in Pi itself into the project made for its folder, once: at the first
+	 * start of this version, or never. Not into a person's project: whoever has or gets access there, by a role, an
+	 * elevation or an invite, could read what was said before.
 	 */
 	async #place({ cli, session, file }: Pair, store: Reference<typeof PairStore>, ctx: ServerCtx): Promise<void> {
 		if (await store.isPlaced({ session }, ctx)) return;
 		const things = await ctx.get(Things, {});
 		const [archived] = await things.archivedOf({ workspaces: [session] }, ctx);
-		if (archived?.archived !== false) return;
 		const pi = await things.pi({}, ctx);
-		if ((await ctx.get(Workspace, { workspace: session })).info.value.parent === pi) {
+		// An archived one stays where it was archived.
+		if (archived?.archived === false && (await ctx.get(Workspace, { workspace: session })).info.value.parent === pi) {
 			const read = await readSession(file);
 			// Another session's file at this one's path says nothing about its folder.
 			if (read?.header.id !== cli) return;
 			const to = await this.#group(read.header.cwd, store, ctx);
-			if (to !== undefined && (await isOwnersAlone(to, pi, ctx))) {
+			if (to !== undefined && (await isUnshared(to, pi, store, ctx))) {
 				const top = await ctx.get(Workspace, { workspace: pi });
 				await withTicks(top, "move")!.moveWorkspace({ workspace: session, to }, ctx);
 			}
@@ -401,16 +402,17 @@ class Scanner {
 	}
 }
 
-/** Whether no one but the machine's owner has a role in `project`, nor in a place it lies in below Pi itself. */
-async function isOwnersAlone(project: WorkspaceId, pi: WorkspaceId, ctx: ServerCtx): Promise<boolean> {
-	let top = project;
-	for (;;) {
-		const { parent } = (await ctx.get(Workspace, { workspace: top })).info.value;
-		if (parent === null || parent === undefined || parent === pi) break;
-		top = parent;
-	}
+/** Whether `project` is one the plugin made, still right below Pi itself, and no one but the machine's owner has a role in it. */
+async function isUnshared(
+	project: WorkspaceId,
+	pi: WorkspaceId,
+	store: Reference<typeof PairStore>,
+	ctx: ServerCtx,
+): Promise<boolean> {
+	if (!(await store.isGroup({ project }, ctx))) return false;
+	if ((await ctx.get(Workspace, { workspace: project })).info.value.parent !== pi) return false;
 	const { person: owner } = await (await ctx.get(People, {})).owner({}, ctx);
-	const { persons } = await ctx.get(RolePersons, { workspace: top });
+	const { persons } = await ctx.get(RolePersons, { workspace: project });
 	return persons.value.every((person) => person === owner);
 }
 

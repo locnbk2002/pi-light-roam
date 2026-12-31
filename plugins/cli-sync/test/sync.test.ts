@@ -309,14 +309,18 @@ describe("the place of a session begun in the CLI", () => {
 
 	it("doesn't move an earlier session to where someone else could read it, and syncs it all the same", async () => {
 		w = await world(["-"]);
-		const shared = await projectFor("Shared", w.work);
-		await w.guestOf(shared);
-		const cli = w.cli();
-		const session = await flat(cli);
-		cli.user("Hi");
-		cli.answer("Hello");
-		await says(session, ["user: Hi", "assistant: Hello"]);
-		assert.equal((await place(session)).parent, w.pi);
+		const stays = async (below: string) => {
+			const cli = w.cli(undefined, below);
+			const session = await flat(cli);
+			cli.user("Hi");
+			cli.answer("Hello");
+			await says(session, ["user: Hi", "assistant: Hello"]);
+			assert.equal((await place(session)).parent, w.pi);
+		};
+		await w.guestOf(await imported("made"));
+		await stays("made");
+		await projectFor("Mine", w.work);
+		await stays("");
 	});
 
 	it("doesn't hold up an earlier session whose folder is gone", async () => {
