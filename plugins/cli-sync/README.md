@@ -9,11 +9,12 @@ started later reads the file anyway.
 
 ## Install
 
-Both are optional and separate from the kit. From a checkout of this repository:
+The plugin comes with this repository as a plugin source; see
+[docs/install-from-github.md](../../docs/install-from-github.md). It can be switched off by itself in Settings, Plugins. The
+extension is installed in the CLI:
 
 ```sh
-pi-roam plugin install <checkout>/plugins/cli-sync
-pi install <checkout>
+pi install git:github.com/locnbk2002/pi-light-roam
 ```
 
 Restart CLIs that are already open, or run `/reload` in them.
