@@ -21,9 +21,17 @@ Restart CLIs that are already open, or run `/reload` in them.
 
 ## What it does
 
-- **From the CLI to Pi Roam:** a CLI session used in the last 7 days gets a Pi Roam session, in the project of its
-  folder or else in Pi itself. An older one gets one once you use it again. Sessions without an answer, subagents'
-  sessions and sessions whose folder is gone get none.
+- **From the CLI to Pi Roam:** a CLI session used in the last 7 days gets a Pi Roam session. An older one gets one once
+  you use it again. Sessions without an answer and sessions whose folder is gone get none.
+- **Main sessions only.** The sessions of pi-light's subagents get none; what a subagent reported stands in its main
+  session.
+- **Grouped by folder**, as in the CLI: a session goes into the project you have for its folder or for one above it. When
+  there is none, the plugin makes one for that folder, Private and named after it. It makes none for a folder in the
+  system's place for temporary files: without a project of yours, those sessions go to Global. Move a session, and it
+  stays where you put it.
+- **Coming from 0.1.0,** which put sessions without a project into Global: at the first start those move into the
+  projects the plugin makes then, also one you had moved to Global yourself. The plugin never moves them into a project
+  that was there before, whose people could read them then. Move those, and archived ones, yourself.
 - **It is made Private**, also in a shared project, as it holds what your terminal showed, tool results included. People
   with Viewer or Editor there don't see it until you share it. **Admins of the project do**, as they do every Private
   session: don't use this in a project whose Admins may not read your CLI sessions.

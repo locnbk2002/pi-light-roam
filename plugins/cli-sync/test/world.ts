@@ -1,5 +1,6 @@
 // A real Pi Roam server in a home folder of its own, with this plugin and a scripted model, and a stand-in for the CLI
 // that writes and reads session files with the CLI's own code.
+import { mkdirSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -124,8 +125,12 @@ export async function world(script: readonly string[]) {
 					within("the answer", ctx),
 				);
 			}),
-		/** The CLI in the work folder: a new session, or the one in `file`. */
-		cli: (file?: string) => new Cli(work, sessions, file),
+		/** The CLI in the work folder, or one `below` it: a new session, or the one in `file`. */
+		cli: (file?: string, below = "") => {
+			const cwd = join(work, below);
+			mkdirSync(cwd, { recursive: true });
+			return new Cli(cwd, sessions, file);
+		},
 		/** Every session file there is. */
 		files: async () => {
 			const found: string[] = [];

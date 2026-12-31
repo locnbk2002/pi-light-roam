@@ -1,8 +1,9 @@
 // The server's side: it follows the CLI's sessions folder, gives each CLI session a Roam session and wakes that
 // session's worker, which does the syncing (`worker.ts`); and it answers a worker which file is its session's.
 import { type FSWatcher, watch } from "node:fs";
-import { access, lstat, readdir } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { access, lstat, readdir, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join, sep } from "node:path";
 import {
 	allow,
 	awaitWithContext,
@@ -34,6 +35,7 @@ import {
 	makeWorkspace,
 	OneThing,
 	People,
+	RolePersons,
 	ServerRuntime,
 	serveSelections,
 	Things,
@@ -220,6 +222,12 @@ class Scanner {
 	/** Files looked at and left, by the size they had, with the time to look again (a turn under way, a failure). */
 	readonly #left = new Map<string, { readonly size: number; readonly until: number }>();
 
+	/** Sessions not to be placed (again) while this runs, so it isn't looked up at every scan. */
+	readonly #placed = new Set<SessionId>();
+	/** The projects made in this scan. */
+	readonly #fresh = new Set<WorkspaceId>();
+	/** Projects are made one after the other: two sessions of a new folder share one. */
+	#grouping: Promise<unknown> = Promise.resolve();
 	/** When the names were compared last: a rename in Roam changes no file. */
 	#namedAt = 0;
 
@@ -229,6 +237,7 @@ class Scanner {
 	}
 
 	async scan(ctx: ServerCtx): Promise<void> {
+		this.#fresh.clear();
 		const files = await this.#files();
 		const names = Date.now() - this.#namedAt >= SCAN_MS;
 		if (names) this.#namedAt = Date.now();
@@ -284,6 +293,16 @@ class Scanner {
 			pair = await this.#make(session, file, store, ctx);
 		}
 		if (pair.gone || pair.file !== file) return Number.POSITIVE_INFINITY;
+		if (pair.cli !== pair.session && !this.#placed.has(pair.session)) {
+			this.#placed.add(pair.session);
+			try {
+				await this.#place(pair, store, ctx);
+			} catch (error) {
+				if (stopped(ctx)) throw error;
+				// It syncs where it is; the next start tries to place it again.
+				reportError(`cli-sync: ${file} could not be put into its folder's project`, error, ctx);
+			}
+		}
 		if (pair.size === size && !(names && (await renamed(pair, ctx)))) return undefined;
 		const [archived] = await (await ctx.get(Things, {})).archivedOf({ workspaces: [pair.session] }, ctx);
 		// Restored, it syncs: looked at again now and then.
@@ -310,7 +329,7 @@ class Scanner {
 			things,
 			SessionWorkspace,
 			{
-				workspace: (await projectOf(cwd, machine, ctx)) ?? (await things.pi({}, ctx)),
+				workspace: (await this.#group(cwd, store, ctx)) ?? (await things.pi({}, ctx)),
 				name: name.slice(0, NAME_MAX),
 				// Private, whatever the project's sessions are: it holds what was said in a terminal of the owner's, who can
 				// share it like any session.
@@ -319,8 +338,87 @@ class Scanner {
 			},
 			ctx,
 		);
-		return store.add({ cli, session: sessionOf(made.workspace), file, size: 0, name, gone: false }, ctx);
+		const pair = await store.add({ cli, session: sessionOf(made.workspace), file, size: 0, name, gone: false }, ctx);
+		await store.placed({ session: pair.session }, ctx);
+		return pair;
 	}
+
+	/**
+	 * Puts a session that an earlier version left in Pi itself into the project made for its folder in this same scan, once
+	 * or never. Not into one that was there before: someone may have got access there meanwhile, by a role, an elevation
+	 * or an invite not used yet, and could read what was said before.
+	 */
+	async #place({ cli, session, file }: Pair, store: Reference<typeof PairStore>, ctx: ServerCtx): Promise<void> {
+		if (await store.isPlaced({ session }, ctx)) return;
+		const things = await ctx.get(Things, {});
+		const [archived] = await things.archivedOf({ workspaces: [session] }, ctx);
+		const pi = await things.pi({}, ctx);
+		// An archived one stays where it was archived.
+		if (archived?.archived === false && (await ctx.get(Workspace, { workspace: session })).info.value.parent === pi) {
+			const read = await readSession(file);
+			// Another session's file at this one's path says nothing about its folder.
+			if (read?.header.id !== cli) return;
+			const to = await this.#group(read.header.cwd, store, ctx);
+			if (to !== undefined && this.#fresh.has(to) && (await isUnshared(to, ctx))) {
+				const top = await ctx.get(Workspace, { workspace: pi });
+				await withTicks(top, "move")!.moveWorkspace({ workspace: session, to }, ctx);
+			}
+		}
+		await store.placed({ session }, ctx);
+	}
+
+	/** The project for the sessions of CLI folder `folder`, made if there is none; `undefined`: they stay in Pi itself. */
+	#group(folder: string, store: Reference<typeof PairStore>, ctx: ServerCtx): Promise<WorkspaceId | undefined> {
+		const run = async () => {
+			const things = await ctx.get(Things, {});
+			const machine = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value as string as MachineId;
+			const own = await projectOf(folder, machine, store, ctx);
+			if (own !== undefined) return own;
+			for (const project of await store.groupsOf({ folder }, ctx)) {
+				const [found] = await things.archivedOf({ workspaces: [project] }, ctx);
+				if (found?.archived === false) return project;
+			}
+			const there = await access(folder).then(
+				() => true,
+				() => false,
+			);
+			if (!there || (await isTemporary(folder, this.#home))) return undefined;
+			const { person } = await (await ctx.get(People, {})).owner({}, ctx);
+			const { workspace } = await makeWorkspace(
+				things,
+				Project,
+				{
+					workspace: await things.pi({}, ctx),
+					name: (basename(folder) || folder).slice(0, NAME_MAX),
+					// Private, as its sessions are.
+					input: { folder: folder as TypedPath, machine, private: true },
+					by: { kind: "person", person },
+				},
+				ctx,
+			);
+			await store.grouped({ folder, project: workspace }, ctx);
+			this.#fresh.add(workspace);
+			return workspace;
+		};
+		const next = this.#grouping.then(run, run);
+		this.#grouping = next.catch(() => undefined);
+		return next;
+	}
+}
+
+/** Whether no one but the machine's owner has a role in `project`. */
+async function isUnshared(project: WorkspaceId, ctx: ServerCtx): Promise<boolean> {
+	const { person: owner } = await (await ctx.get(People, {})).owner({}, ctx);
+	const { persons } = await ctx.get(RolePersons, { workspace: project });
+	return persons.value.every((person) => person === owner);
+}
+
+/** Whether a folder is one of the system's for temporary files, which a script's sessions run in: no project of its own. */
+async function isTemporary(folder: string, home: string): Promise<boolean> {
+	const real = (path: string) => realpath(path).catch(() => path);
+	const [at, own, ...temporary] = await Promise.all([folder, home, tmpdir(), "/tmp"].map(real));
+	const below = (parent: string) => `${at}${sep}`.startsWith(parent + sep);
+	return !below(own!) && temporary.some(below);
 }
 
 /** Whether the session's name in Roam isn't the one both sides had last. */
@@ -350,8 +448,16 @@ async function wanted(session: CliSession): Promise<boolean> {
 	);
 }
 
-/** The project whose sessions start in `folder`, else the nearest one above it; `undefined`: none. */
-async function projectOf(folder: string, machine: MachineId, ctx: ServerCtx): Promise<WorkspaceId | undefined> {
+/**
+ * The project a person made whose sessions start in `folder`, else the nearest one above it; `undefined`: none. One the
+ * plugin made holds its own folder's sessions alone, or the home folder's would take all.
+ */
+async function projectOf(
+	folder: string,
+	machine: MachineId,
+	store: Reference<typeof PairStore>,
+	ctx: ServerCtx,
+): Promise<WorkspaceId | undefined> {
 	const projects = await ctx.get(SelectionList, {
 		screen: cliSyncPlugin.id("projects"),
 		selection: Projects.name,
@@ -369,6 +475,7 @@ async function projectOf(folder: string, machine: MachineId, ctx: ServerCtx): Pr
 			if (location?.kind !== "folder" || location.location.machine !== machine) continue;
 			const start: string = location.location.folder;
 			if (folder !== start && !folder.startsWith(start.endsWith(sep) ? start : start + sep)) continue;
+			if (await store.isGroup({ project }, ctx)) continue;
 			if (best === undefined || start.length > best.length) best = { project, length: start.length };
 		}
 		return best?.project;
