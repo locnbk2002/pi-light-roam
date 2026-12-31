@@ -142,6 +142,8 @@ another run, it also names the command that clears this. Then compare the instal
 - It is the one you wanted, and there is no `NO`: the work was finished. Do not run the command again.
 - Anything else: run the same command again.
 
+After an interrupted `remove`, always run `remove` again until it says "Done" or "nothing is installed".
+
 ## 6. Go back to the version before
 
 Do steps 1 to 5 of part 5, **stop Pi**, **back up**, then:

@@ -3,7 +3,7 @@
 **Goal:** guarded daily work in Roam, with a rehearsed way back.
 
 ## Tasks
-- [ ] Rehearse install, update and rollback in the laptop's test Pi.
+- [x] Rehearse install, update and rollback on the laptop.
 - [ ] Back up the Mac mini's Pi with Roam's backup, or while it is stopped.
 - [x] Update the Pi Roam app to 1.12: the app did it by itself (seen on 31 December). Still check that your data opens.
 - [ ] Put a pinned kit checkout on the Mac mini in a root-owned folder, for example under `/Library/Application Support/Pi/`, and name it as a folder source in the policy file. The skills link points to the same folder. Folder instead of Git: the app has no npm, and Git there could not read the private repository over SSH. Install any npm packages with your own Node first.
