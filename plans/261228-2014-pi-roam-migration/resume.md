@@ -23,7 +23,7 @@ Everything is on branch `feat/roam-session-approvals` of `pi-light-kit` at `1056
 - **Final GPT-6.2 Sol review:** the whole branch is ready to land. One finding was kept on purpose: the CLI script sends Codex's own global instructions where it cannot hide them, with a warning.
 - **Left for phase 5 on the Mac mini:** a search from a Claude session.
 - **Released on 31 December** as `pi-light-kit` 0.13.0 (`2738ab6`, pull request 17, tag `v0.13.0`) with the user's yes. Installed in the CLI on the laptop and the Mac mini (there again as a Git bundle, because its keychain is locked over SSH; a real `bash` call passed the guards with the OpenAI model). Rollback of this step alone: kit `v0.12.0`.
-- **Phase 4 started** with the user's yes on local branch `feat/roam-routing` (worktree `~/code/pi-light-kit-roam-routing`).
+- **Phase 4** (user's yes): built on local branch `feat/roam-routing` (worktree `~/code/pi-light-kit-roam-routing`), first version `57823b7`. A live trial in the test Pi passed: question, "fix X", "push main" typed (ran once without a card), Settings page. The first GPT-6.2 Sol review found gaps in the typed-words path, so that path is being made smaller: main agent only, in the turn of the message, in the session's folder, no answers to questions. Reviewer: `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-roam-routing--/2026-12-31T14-13-04-988Z_773478a4-2ea7b408-0ad94c6a-ac3b.jsonl`. Then: review again, ask the user about release.
 
 Worth knowing: a changed question form with the same version makes Pi Roam answer "The request type is unavailable". After the first release, raise the form's version with every change of its fields.
 
