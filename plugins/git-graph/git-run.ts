@@ -3,8 +3,9 @@
 //
 // Every command runs without a shell, a pager, prompts, hooks, a file system monitor, optional locks (an agent's own
 // Git never waits for a look at the graph) or fetching what a partial clone lacks. Commands that show diffs add
-// `DIFF_FLAGS`. Commands that read files of the work tree run through `runOnFiles`: Git would run a filter driver's
-// program on them. Output and time are bounded.
+// `DIFF_FLAGS`. One thing no setting can switch off: a filter's program, which Git runs on files of the work tree. So
+// commands that read those run only as `snapshot.ts` sets them up, away from the repository's configuration. Output and
+// time are bounded.
 
 import { type Context, invalid, type MessageData, withCancel } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
@@ -27,6 +28,8 @@ const ENV: Record<string, string> = {
 	// first of these; the second allows it no protocol at all.
 	GIT_NO_LAZY_FETCH: "1",
 	GIT_ALLOW_PROTOCOL: "",
+	// The history as it was committed, the same for every command.
+	GIT_NO_REPLACE_OBJECTS: "1",
 	// Failures are recognised by their English words.
 	LC_ALL: "C",
 };
@@ -63,82 +66,34 @@ export const DIFF_FLAGS = [
 	"-M",
 ];
 
-/** A filter driver that no repository has, set to see whether this Git takes settings from the environment. */
-const PROBE = "filter.locbt-git-graph-probe.clean";
+/** What a `Git` adds to each command: variables of its environment, and options before its name. */
+type Setup = { readonly env: Readonly<Record<string, string>>; readonly options: readonly string[] };
 
 /** Git in one folder, for one call from the page. */
 export class Git {
 	readonly #env: ExecutionEnv;
 	readonly #folder: string;
 	readonly #context: Context;
-	#filters: Promise<Record<string, string>> | undefined;
+	readonly #setup: Setup;
 
-	constructor(env: ExecutionEnv, folder: string, context: Context) {
+	constructor(env: ExecutionEnv, folder: string, context: Context, setup: Setup = { env: {}, options: [] }) {
 		this.#env = env;
 		this.#folder = folder;
 		this.#context = context;
+		this.#setup = setup;
 	}
 
 	/** Runs `git <args>`, its output kept to `limit` characters. */
-	run(args: readonly string[], limit: number): Promise<Output> {
-		return this.#run(args, limit, ENV);
-	}
-
-	/** As `run`, refused with Git's own words when it fails. */
-	async must(args: readonly string[], limit: number): Promise<Output> {
-		return succeeded(await this.run(args, limit));
-	}
-
-	/** As `run`, for a command that reads files of the work tree. */
-	async runOnFiles(args: readonly string[], limit: number): Promise<Output> {
-		this.#filters ??= this.#withoutFilters();
-		return this.#run(args, limit, { ...ENV, ...(await this.#filters) });
-	}
-
-	/** As `runOnFiles`, refused with Git's own words when it fails. */
-	async mustOnFiles(args: readonly string[], limit: number): Promise<Output> {
-		return succeeded(await this.runOnFiles(args, limit));
-	}
-
-	/**
-	 * Settings that empty every filter driver the configuration names. They go through the environment: `-c` splits at
-	 * the first `=`, so a driver with one in its name would escape it. Git before 2.31 ignores them there, and then no
-	 * file of the work tree is read at all.
-	 */
-	async #withoutFilters(): Promise<Record<string, string>> {
-		const asked = await this.#run(["config", "--null", "--name-only", "--get-regexp", "^filter\\."], 256 * 1024, {
-			...ENV,
-			...settings([[PROBE, ""]]),
-		});
-		if (asked.cut) throw refusal(messages.message("tooManyFilters"));
-		const names = asked.text.split("\0");
-		if (!names.includes(PROBE)) throw refusal(messages.message("gitTooOld"));
-		const drivers = new Set<string>();
-		for (const name of names) {
-			// A driver's name may hold anything but a line break: also dots and `=`.
-			const driver = /^filter\.(.+)\.[^.]+$/.exec(name)?.[1];
-			if (driver !== undefined) drivers.add(driver);
-		}
-		return settings(
-			[...drivers].flatMap((driver): [string, string][] => [
-				[`filter.${driver}.clean`, ""],
-				[`filter.${driver}.smudge`, ""],
-				[`filter.${driver}.process`, ""],
-				[`filter.${driver}.required`, "false"],
-			]),
-		);
-	}
-
-	async #run(args: readonly string[], limit: number, env: Record<string, string>): Promise<Output> {
+	async run(args: readonly string[], limit: number): Promise<Output> {
 		const run = withCancel(this.#context);
 		let text = "";
 		let error = "";
 		let cut = false;
 		const result = await this.#env.exec(
-			["git", ...OPTIONS, ...args],
+			["git", ...OPTIONS, ...this.#setup.options, ...args],
 			{
 				cwd: this.#folder,
-				env,
+				env: { ...ENV, ...this.#setup.env },
 				timeout: TIMEOUT,
 				onOutput: (part, _context, { stream }) => {
 					if (stream === "stderr") {
@@ -162,26 +117,18 @@ export class Git {
 		if (result.error.code === "spawn_error") throw refusal(messages.message("noGit"));
 		throw refusal(messages.message("failed", result.error.message));
 	}
-}
 
-function succeeded(output: Output): Output {
-	if (output.code !== 0) throw refusal(messages.message("failed", firstLine(output.error)));
-	return output;
+	/** As `run`, refused with Git's own words when it fails. */
+	async must(args: readonly string[], limit: number): Promise<Output> {
+		const output = await this.run(args, limit);
+		if (output.code !== 0) throw refusal(messages.message("failed", firstLine(output.error)));
+		return output;
+	}
 }
 
 /** The first line of what Git said about a failure. */
 export function firstLine(error: string): string {
 	return error.trim().split("\n")[0] ?? "";
-}
-
-/** `pairs` of a setting and its value, as the environment tells them to Git. */
-function settings(pairs: readonly (readonly [string, string])[]): Record<string, string> {
-	const env: Record<string, string> = { GIT_CONFIG_COUNT: String(pairs.length) };
-	for (const [at, [key, value]] of pairs.entries()) {
-		env[`GIT_CONFIG_KEY_${at}`] = key;
-		env[`GIT_CONFIG_VALUE_${at}`] = value;
-	}
-	return env;
 }
 
 /** A refusal the page shows in the words of `message`. */

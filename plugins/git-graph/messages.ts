@@ -23,6 +23,10 @@ export const messages = gitGraphPlugin.messages({
 		refresh: "Refresh",
 		toHead: "Go to HEAD",
 		hidden: "That commit is not in the history of the shown branches.",
+		lookingFor: "Reading older commits up to that one…",
+		far: "That commit is further down. Go to it again to read on, or show fewer branches.",
+		moreLines: (count: number) => `+${count}`,
+		crowded: (max: number) => `Only ${max} lines are drawn apart. This row has more: they share the last place.`,
 
 		branches: "Branches",
 		allBranches: "All branches",
@@ -74,8 +78,8 @@ export const messages = gitGraphPlugin.messages({
 		noRepository: (folder: string) => `${folder} is in no Git repository.`,
 		noCommit: "The repository has no such commit now.",
 		noGit: "Git is not installed on this machine.",
-		gitTooOld: "Git 2.31 or newer is needed on this machine.",
-		tooManyFilters: "This repository's configuration names too many filters.",
+		gitTooOld: "Git 2.32 or newer is needed on this machine.",
+		oddPath: "The repository's path has a line break in it.",
 		tooSlow: (seconds: number) =>
 			`Git took longer than ${seconds} seconds. In a very large repository "git commit-graph write --reachable" makes it faster.`,
 		failed: (words: string) => `Git failed: ${words}`,

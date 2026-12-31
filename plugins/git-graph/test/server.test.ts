@@ -1,8 +1,20 @@
 // The graph on a real server, about real repositories on its device: what each question answers, who may ask it, and
 // that a repository's configuration runs nothing.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+	appendFileSync,
+	chmodSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
+import { join, relative } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
@@ -14,6 +26,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import {
 	owner,
 	person,
@@ -22,8 +35,9 @@ import {
 	testServer,
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
-import { GitGraph, LABELS_MAX, PATCH_MAX, type Row, type Span, WORKING } from "../contract.ts";
-import { longHistory, type Repo, repository } from "./repos.ts";
+import { GitGraph, LABELS_MAX, PATCH_MAX, REPOSITORIES_MAX, type Row, type Span, WORKING } from "../contract.ts";
+import { between, onceBefore } from "./between.ts";
+import { inFolder, longHistory, type Repo, repository } from "./repos.ts";
 import { ROOT, sessionIn, thisDevice } from "./world.ts";
 
 let server: TestServer;
@@ -225,6 +239,21 @@ describe("a large history", () => {
 		assert.equal(late.kind, "moved");
 	});
 
+	it("tells the rows of one state, also when a branch moves while it reads them", async () => {
+		const repo = repository(folder());
+		longHistory(repo, 6);
+		const of = about(repo.folder);
+		const { mark } = await of.status();
+		const ask = { ...of.at, mark, skip: 2, limit: 2 };
+		const moves = onceBefore("--date-order", () => repo.commit("Late"));
+		await between(moves, async () => {
+			const page = await graph.log(ask, context);
+			assert.deepEqual(page.kind === "rows" && subjects(page.rows), ["Commit 4", "Commit 3"]);
+		});
+		assert.equal(repo.git("log", "-n1", "--format=%s"), "Late", "it moved meanwhile");
+		assert.equal((await graph.log(ask, context)).kind, "moved");
+	});
+
 	it("refuses more rows than a page has", async () => {
 		const repo = repository(folder());
 		await refused(about(repo.folder).page(undefined, 0, 1001), "invalid");
@@ -293,6 +322,42 @@ describe("a commit and a comparison", () => {
 			files.map(({ path, status }) => [path, status]),
 			[["f", "conflict"]],
 		);
+	});
+
+	it("shows a file that Git no longer has, but the disk does, once and against the commit", async () => {
+		const repo = repository(folder());
+		const base = repo.commit("Base", { f: "one\n", moved: "a\nb\nc\nd\n" });
+		repo.git("rm", "--quiet", "--cached", "f");
+		repo.git("mv", "moved", "there");
+		repo.git("commit", "--quiet", "-m", "Without them");
+		repo.write({ f: "two\n", moved: "a\nb\nc\ne\n" });
+		const of = about(repo.folder);
+		assert.deepEqual(
+			(await of.files({ from: base, to: WORKING })).map(({ path, status }) => [path, status]),
+			[
+				["f", "modified"],
+				["moved", "modified"],
+				["there", "renamed"],
+			],
+		);
+		assert.match(await of.patch({ from: base, to: WORKING }, "f"), /-one\n\+two/);
+		assert.match(await of.patch({ from: base, to: WORKING }, "moved"), /-d\n\+e/);
+		assert.match(await of.patch({ to: WORKING }, "f"), /new file mode[^]*\+two/);
+	});
+
+	it("tells another edit of a file that was changed already", async () => {
+		const repo = repository(folder());
+		repo.commit("Base", { f: "one\n" });
+		repo.write({ f: "two\n", fresh: "one\n" });
+		const of = about(repo.folder);
+		const marks = [(await of.status()).changesMark];
+		for (const file of ["f", "fresh"]) {
+			writeFileSync(join(repo.folder, file), "six\n");
+			utimesSync(join(repo.folder, file), 1000, 1000);
+			marks.push((await of.status()).changesMark);
+		}
+		assert.equal(new Set(marks).size, 3);
+		assert.equal((await of.status()).changesMark, marks[2], "the same while nothing changes");
 	});
 
 	it("cuts a very large patch at a line and says so", async () => {
@@ -441,6 +506,81 @@ describe("a repository nobody trusts", () => {
 		assert.equal(existsSync(mark), true);
 	});
 
+	for (const [where, scope] of [
+		["the repository's", "--local"],
+		["the person's", "--file"],
+	] as const)
+		it(`runs no filter that comes into ${where} configuration while it looks`, async () => {
+			const repo = repository(folder());
+			repo.commit("Base", { f: "one\n", ".gitattributes": "* filter=late\n" });
+			const home = folder();
+			const mark = join(home, "ran");
+			const program = join(home, "program");
+			writeFileSync(program, `#!/bin/sh\necho ran >> '${mark}'\ncat\n`);
+			chmodSync(program, 0o755);
+			repo.write({ f: "two\n", fresh: "f\n" });
+			const place = scope === "--file" ? [scope, join(home, ".gitconfig")] : [scope];
+			const add = (args: readonly string[]) => {
+				if (args.includes("status") || args.includes("diff"))
+					repo.git("config", ...place, "filter.late.clean", program);
+			};
+			const look = async () => {
+				const of = about(repo.folder);
+				assert.equal((await of.status()).changes, 2);
+				assert.equal((await of.files({ to: WORKING })).length, 2);
+				assert.match(await of.patch({ to: WORKING }, "f"), /\+two/);
+				assert.match(await of.patch({ to: WORKING }, "fresh"), /\+f/);
+			};
+			await between(add, look, { HOME: home, XDG_CONFIG_HOME: home });
+			assert.equal(existsSync(mark), false, "nothing ran");
+			assert.equal(repo.git("config", ...place, "filter.late.clean"), program, "it was there");
+		});
+
+	it("ignores what the repository and the person ignore, and leaves no folder behind", async () => {
+		const repo = repository(folder());
+		repo.commit("Base", { ".gitignore": "one\n" });
+		const ignored = join(folder(), "ignored");
+		writeFileSync(ignored, "three\n");
+		repo.git("config", "core.excludesFile", ignored);
+		appendFileSync(join(repo.git("rev-parse", "--absolute-git-dir"), "info", "exclude"), "two\n");
+		repo.write({ one: "1\n", two: "2\n", three: "3\n", four: "4\n" });
+		const made: string[] = [];
+		const { createTempDir } = NodeExecutionEnv.prototype;
+		NodeExecutionEnv.prototype.createTempDir = async function (prefix, ctx) {
+			const answer = await createTempDir.call(this, prefix, ctx);
+			if (answer.ok) made.push(answer.value);
+			return answer;
+		};
+		try {
+			assert.deepEqual(await about(repo.folder).files({ to: WORKING }), [{ path: "four", status: "added" }]);
+		} finally {
+			NodeExecutionEnv.prototype.createTempDir = createTempDir;
+		}
+		assert.deepEqual(made.map((path) => existsSync(path)), [false]);
+	});
+
+	it("reads a repository with another kind of hash, a sparse one and a shallow one", async () => {
+		const wide = folder();
+		const repo = inFolder(wide);
+		repo.git("init", "--quiet", "--initial-branch=main", "--object-format=sha256");
+		const base = repo.commit("Base", { "a/f": "one\n", "b/f": "one\n" });
+		repo.commit("Next", { "a/f": "two\n" });
+		repo.git("sparse-checkout", "set", "a");
+		repo.write({ "a/f": "six\n" });
+		const of = about(wide);
+		assert.deepEqual(subjects(await of.rows()), ["Next", "Base"]);
+		assert.deepEqual(
+			(await of.files({ to: WORKING })).map(({ path }) => path),
+			["a/f"],
+		);
+		assert.equal((await of.files({ to: base })).length, 2);
+		repo.git("update-index", "--split-index");
+		assert.equal((await of.status()).changes, 1, "also with its index in two files");
+		const shallow = join(folder(), "shallow");
+		repo.git("clone", "--quiet", "--depth=1", `file://${wide}`, shallow);
+		assert.deepEqual(subjects(await about(shallow).rows()), ["Next"]);
+	});
+
 	it("waits for no lock and leaves none", async () => {
 		const repo = repository(folder());
 		repo.commit("Base", { f: "one\n", "x.bin": "\0one" });
@@ -501,6 +641,53 @@ describe("the choice of repositories", () => {
 		assert.equal((await about(repo.folder).status()).branch, "main");
 	});
 
+	it("asks each repository once for its worktrees, however many of them are there", async () => {
+		const top = folder();
+		const repo = repository(join(top, "main"));
+		repo.commit("Base");
+		const trees = Array.from({ length: 12 }, (_, at) => join(top, `tree-${10 + at}`));
+		for (const tree of trees) repo.git("worktree", "add", "--quiet", "--detach", tree);
+		const commands = await between(
+			() => {},
+			async () => assert.deepEqual((await found(top)).map(({ root }) => root), [repo.folder, ...trees]),
+		);
+		assert.equal(commands.filter((args) => args.includes("worktree")).length, 1);
+		assert.ok(commands.length < 20, `${commands.length} commands`);
+	});
+
+	it("stops at a number of repositories and says so", async () => {
+		const top = folder();
+		const template = repository(folder());
+		for (let at = 0; at < REPOSITORIES_MAX + 50; at++)
+			cpSync(template.folder, join(top, `r${100 + at}`), { recursive: true });
+		const commands = await between(
+			() => {},
+			async () => {
+				const answer = await graph.repositories({ at: { machine, folder: top } }, context);
+				assert.deepEqual([answer.repositories.length, answer.cut], [REPOSITORIES_MAX, true]);
+			},
+		);
+		assert.ok(commands.length < 2.2 * REPOSITORIES_MAX, `${commands.length} commands`);
+	});
+
+	it("answers what it has when looking takes too long", async (t) => {
+		const top = folder();
+		for (const name of ["a", "b", "c"]) repository(join(top, name)).commit("Base");
+		let late = 0;
+		const now = performance.now.bind(performance);
+		t.mock.method(performance, "now", () => now() + late);
+		let asked = 0;
+		// The time is over once each of the three was looked at.
+		const slow = (args: readonly string[]) => {
+			if (args.includes("--show-toplevel") && ++asked === 4) late = 60_000;
+		};
+		const commands = await between(slow, async () => {
+			const answer = await graph.repositories({ at: { machine, folder: top } }, context);
+			assert.deepEqual([answer.repositories.length, answer.cut], [3, true]);
+		});
+		assert.equal(commands.length, 4, "nothing more was asked");
+	});
+
 	it("finds none in a folder without one, and refuses to look at it", async () => {
 		const plain = folder();
 		assert.deepEqual(await graph.repositories({ at: { machine, folder: plain } }, context), {
@@ -556,6 +743,84 @@ describe("who may look", () => {
 		const viewer = await graphOf(await withRole("viewer", linked.workspace), linked.session);
 		await refused(about(tree, viewer).status());
 		await refused(viewer.repositories({ at: { machine, folder: tree } }, context));
+	});
+
+	it("shows a Viewer no history that is kept elsewhere", async () => {
+		const outer = repository(folder());
+		const secret = outer.commit("Outer", { f: "hidden words\n" });
+		const top = folder();
+		const objects = (repo: Repo) => repo.git("rev-parse", "--path-format=absolute", "--git-path", "objects");
+		const lead = (repo: Repo, line: string) =>
+			writeFileSync(join(objects(repo), "info", "alternates"), `# a note\n${line}\n`);
+		const [near, far] = [repository(join(top, "near")), repository(join(top, "far"))];
+		far.commit("Far");
+		near.commit("Near");
+		const { workspace, session } = await sessionIn(server, top);
+		const viewer = await graphOf(await withRole("viewer", workspace), session);
+		lead(near, objects(far));
+		assert.equal((await about(near.folder, viewer).rows()).length, 1, "one in the session's folder is fine");
+		// Through the other one, by a path from there.
+		lead(far, relative(objects(far), objects(outer)));
+		assert.equal(near.git("cat-file", "-t", secret), "commit", "Git follows it");
+		await refused(about(near.folder, viewer).status());
+		await refused(viewer.repositories({ at: { machine, folder: near.folder } }, context));
+		const all = await graph.repositories({ at: { machine, folder: top } }, context);
+		assert.equal(all.repositories.length, 2, "the owner sees both");
+	});
+
+	it("shows a Viewer no branches that are kept elsewhere, though the commits are here", async () => {
+		const mine = repository(folder());
+		mine.commit("Mine");
+		const own = mine.git("rev-parse", "--absolute-git-dir");
+		const away = join(folder(), "away");
+		renameSync(own, away);
+		writeFileSync(own, `gitdir: ${away}\n`);
+		renameSync(join(away, "objects"), join(mine.folder, "objects"));
+		symlinkSync(join(mine.folder, "objects"), join(away, "objects"));
+		const { workspace, session } = await sessionIn(server, mine.folder);
+		assert.equal((await about(mine.folder).rows()).length, 1, "it is a working repository");
+		const viewer = await graphOf(await withRole("viewer", workspace), session);
+		await refused(viewer.branches(about(mine.folder).at, context));
+	});
+
+	it("shows a Viewer nothing of a repository that takes the place of theirs while it looks", async () => {
+		const outer = repository(folder());
+		outer.commit("Outer");
+		const mine = repository(folder());
+		mine.commit("Mine");
+		const { workspace, session } = await sessionIn(server, mine.folder);
+		const viewer = await graphOf(await withRole("viewer", workspace), session);
+		const place = mine.git("rev-parse", "--absolute-git-dir");
+		const from = outer.git("rev-parse", "--absolute-git-dir");
+		const swap = onceBefore("for-each-ref", () => {
+			renameSync(place, `${place}.old`);
+			symlinkSync(from, place);
+		});
+		await between(swap, () => refused(viewer.branches(about(mine.folder).at, context)));
+		assert.ok(existsSync(`${place}.old`), "it was replaced");
+	});
+
+	it("shows a Viewer only commits the graph has, an Editor any", async () => {
+		const repo = repository(folder());
+		const base = repo.commit("Base", { f: "one\n" });
+		const gone = repo.commit("Taken back", { f: "hidden words\n" });
+		repo.git("reset", "--quiet", "--hard", base);
+		repo.write({ f: "stashed\n" });
+		repo.git("stash", "push", "--quiet");
+		const stash = repo.git("rev-parse", "refs/stash");
+		const { workspace, session } = await sessionIn(server, repo.folder);
+		const viewer = about(repo.folder, await graphOf(await withRole("viewer", workspace), session));
+		// As a hash that is not there at all: the answer does not tell which it is.
+		await refused(viewer.commit(gone), "invalid");
+		await refused(viewer.files({ to: gone }), "invalid");
+		await refused(viewer.files({ from: gone, to: base }), "invalid");
+		await refused(viewer.patch({ from: gone, to: WORKING }, "f"), "invalid");
+		assert.deepEqual(await viewer.find(gone.slice(0, 10)), []);
+		assert.equal((await viewer.find(base.slice(0, 10))).length, 1);
+		assert.equal((await viewer.commit(stash)).hash, stash);
+		assert.equal((await viewer.files({ from: base, to: stash })).length, 1);
+		const editor = await graphOf(await withRole("editor", workspace), session);
+		assert.equal((await about(repo.folder, editor).commit(gone)).message, "Taken back");
 	});
 
 	it("keeps out whom the session does not have, and its agents", async () => {

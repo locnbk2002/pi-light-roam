@@ -1,10 +1,9 @@
 // One repository, read with Git: where it stands, its rows, a commit, the files and diffs of a span, a search. Nothing
-// is kept between calls.
+// is kept between calls: each works on a snapshot of its own (`snapshot.ts`).
 //
 // Hashes and names from the page are only used once the repository knows them: a hash is looked up as a commit first,
 // and a branch's name only picks one of the refs Git listed, whose hash is then used.
 
-import { createHash } from "node:crypto";
 import {
 	BRANCHES_MAX,
 	type ChangedFile,
@@ -28,124 +27,53 @@ import {
 	type LogCommit,
 	logCommits,
 	onDisk,
-	REF_FORMAT,
-	type Ref,
-	refsOf,
 	timeOf,
 	words,
 } from "./git-parse.ts";
 import { DIFF_FLAGS, type Git, refusal } from "./git-run.ts";
 import { messages } from "./messages.ts";
+import { digest, type From, LOG_FLAGS, type Names, type Snapshot, startingAt } from "./snapshot.ts";
 
 const KB = 1024;
 const MB = 1024 * KB;
 
-/** The most stashes shown, newest first. */
-const STASHES_MAX = 100;
-
 /** The most characters of a commit's message. */
 const MESSAGE_MAX = 256 * KB;
-
-/** What `git log` needs whatever the configuration says. */
-const LOG_FLAGS = ["-z", "--no-show-signature", "--no-color", "--no-patch", "--no-mailmap", "--encoding=UTF-8"];
-
-/** A repository's names at one moment. `head` is empty before the first commit, `branch` for a detached HEAD. */
-type Names = {
-	readonly refs: readonly Ref[];
-	readonly head: string;
-	readonly branch: string;
-	readonly stashes: readonly LogCommit[];
-	/** Changes with any of the above. */
-	readonly mark: string;
-};
-
-async function namesOf(git: Git): Promise<Names> {
-	const [refs, head, symbolic, stashes] = await Promise.all([
-		git.must(["for-each-ref", REF_FORMAT, "refs/heads", "refs/remotes", "refs/tags"], 32 * MB),
-		git.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], KB),
-		git.run(["symbolic-ref", "--quiet", "HEAD"], 4 * KB),
-		// It fails when there is none.
-		git.run(["log", "--walk-reflogs", ...LOG_FLAGS, STASH_FORMAT, `-n${STASHES_MAX}`, "refs/stash", "--"], MB),
-	]);
-	const told = [refs.text, head.text, symbolic.text, stashes.text];
-	return {
-		refs: refsOf(refs.text),
-		head: head.code === 0 ? head.text.trim() : "",
-		branch: symbolic.code === 0 ? symbolic.text.replace(/\n$/, "").replace(/^refs\/heads\//, "") : "",
-		stashes: stashes.code === 0 ? logCommits(stashes.text) : [],
-		mark: digest(told.join("\0\0")),
-	};
-}
-
-/** As `LOG_FORMAT`, with what the stash was called in place of its commit's subject. */
-const STASH_FORMAT = LOG_FORMAT.replace("%s", "%gs");
-
-function digest(text: string): string {
-	return createHash("sha256").update(text).digest("hex");
-}
 
 /** What `git status` says; it reads the files whose time changed, and unlike `git diff` leaves the index alone. */
 function statusOf(git: Git) {
 	const how = ["--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"];
-	return git.mustOnFiles(["status", ...how], 8 * MB);
+	return git.must(["status", ...how], 8 * MB);
 }
 
 /** Where the repository stands. */
-export async function stateOf(git: Git): Promise<State> {
-	const [{ mark, head, branch }, changes] = await Promise.all([
-		namesOf(git),
-		// A graph without this count is better than none: a work tree can be too large to look through in time.
-		statusOf(git).catch(() => undefined),
-	]);
-	const count = changes === undefined ? undefined : onDisk(changes.text).count;
-	return {
-		mark,
-		head,
-		branch,
-		...(count === undefined ? {} : { changes: count }),
-		changesMark: changes === undefined ? "" : digest(changes.text),
-	};
+export async function stateOf({ git, names: { mark, head, branch }, editsOf }: Snapshot): Promise<State> {
+	// A graph without this count is better than none: a work tree can be too large to look through in time.
+	const status = await statusOf(git).catch(() => undefined);
+	if (status === undefined) return { mark, head, branch, changesMark: "" };
+	const { count, fresh, conflicts, touched } = onDisk(status.text);
+	const edits = await editsOf([...new Set([...fresh, ...conflicts, ...touched])]);
+	return { mark, head, branch, changes: count, changesMark: digest(`${status.text}\0\0${edits}`) };
 }
 
 /** The branches to choose from: local ones first. */
-export async function branchesOf(git: Git): Promise<{ branches: Label[]; cut: boolean }> {
-	const { refs } = await namesOf(git);
-	const branches = refs.map(({ label }) => label).filter(({ kind }) => kind !== "tag");
+export function branchesOf({ names }: Snapshot): { branches: Label[]; cut: boolean } {
+	const branches = names.refs.map(({ label }) => label).filter(({ kind }) => kind !== "tag");
 	return { branches: branches.slice(0, BRANCHES_MAX), cut: branches.length > BRANCHES_MAX };
-}
-
-/** What `git log` starts from: `chosen` branches, or everything with a name. None: there is no commit to show. */
-function startsOf({ refs, head, stashes }: Names, chosen: readonly string[] | undefined): string[] {
-	if (chosen !== undefined) {
-		const wanted = new Set(chosen);
-		return [...new Set(refs.filter(({ label }) => wanted.has(label.ref)).map(({ target }) => target))];
-	}
-	const bases = stashes.flatMap(({ parents }) => parents.slice(0, 1));
-	const others = [...new Set(head === "" ? bases : [head, ...bases])];
-	return refs.length === 0 ? others : ["--branches", "--remotes", "--tags", ...others];
 }
 
 /** The rows from commit `skip` on, or `moved` when the names are no longer as `mark` says. */
 export async function pageOf(
-	git: Git,
-	ask: {
-		readonly branches?: readonly string[] | undefined;
-		readonly mark: string;
-		readonly skip: number;
-		readonly limit: number;
-	},
+	{ git, names, from, empty }: Snapshot,
+	ask: { readonly mark: string; readonly skip: number; readonly limit: number },
 ) {
-	const names = await namesOf(git);
 	if (names.mark !== ask.mark) return { kind: "moved" as const };
-	const starts = startsOf(names, ask.branches);
-	if (starts.length === 0) return { kind: "rows" as const, rows: [], head: false };
+	if (empty) return { kind: "rows" as const, rows: [], head: false };
+	const range = [`-n${ask.limit}`, `--skip=${ask.skip}`, startingAt(from), "--"];
 	const [log, head] = await Promise.all([
 		// By date, but no parent before all its children, which the lines between the rows rely on.
-		git.must(
-			["log", "--date-order", ...LOG_FLAGS, LOG_FORMAT, `-n${ask.limit}`, `--skip=${ask.skip}`, ...starts, "--"],
-			8 * MB,
-		),
-		ask.branches === undefined ? names.head !== "" : contains(git, starts, names.head),
+		git.must(["log", "--date-order", ...LOG_FLAGS, LOG_FORMAT, ...range], 8 * MB),
+		names.head !== "" && (from === "all" || contains(git, from, names.head)),
 	]);
 	const commits = logCommits(log.text);
 	const more = log.cut || commits.length === ask.limit;
@@ -157,11 +85,15 @@ export async function pageOf(
 	};
 }
 
-/** Whether the history of `starts` has commit `hash` in it. */
-async function contains(git: Git, starts: readonly string[], hash: string): Promise<boolean> {
-	if (hash === "") return false;
-	const missing = await git.must(["rev-list", "--max-count=1", hash, "--not", ...starts, "--"], KB);
-	return missing.text === "";
+/** Whether the history `from` starts has commit `hash` in it. */
+async function contains(git: Git, from: From, hash: string): Promise<boolean> {
+	return (await git.must(["rev-list", "--max-count=1", hash, "--not", startingAt(from), "--"], KB)).text === "";
+}
+
+/** Whether the caller may see commit `hash`: with a limit, only what the graph shows, and what its stashes are of. */
+async function mayShow({ git, names, limited }: Snapshot, hash: string): Promise<boolean> {
+	if (!limited || names.stashes.some((stash) => stash.hash === hash || stash.parents.includes(hash))) return true;
+	return contains(git, "all", hash);
 }
 
 /** `commits` as rows with their labels, each stash right above the commit it was made on. */
@@ -201,13 +133,10 @@ function labelsOf({ refs, head, branch }: Names): Map<string, Label[]> {
 }
 
 /** Commit `hash` whole. */
-export async function commitOf(git: Git, hash: string): Promise<Commit> {
+export async function commitOf(snapshot: Snapshot, hash: string): Promise<Commit> {
 	const format = "--format=tformat:%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B";
-	await parentsOf(git, hash);
-	const [names, out] = await Promise.all([
-		namesOf(git),
-		git.must(["log", "-n1", ...LOG_FLAGS, format, hash, "--"], MESSAGE_MAX),
-	]);
+	await parentsOf(snapshot, hash);
+	const out = await snapshot.git.must(["log", "-n1", ...LOG_FLAGS, format, hash, "--"], MESSAGE_MAX);
 	const fields = out.text.split("\0");
 	if (fields.length < 9) throw refusal(messages.message("noCommit"));
 	const [found, parents, author, email, at, committer, committerEmail, committedAt, message] = fields as string[];
@@ -222,61 +151,58 @@ export async function commitOf(git: Git, hash: string): Promise<Commit> {
 		committedAt: timeOf(committedAt!),
 		message: message!.trimEnd(),
 		cut: out.cut,
-		labels: shown(labelsOf(names).get(found!)).labels,
+		labels: shown(labelsOf(snapshot.names).get(found!)).labels,
 	};
 }
 
-/** The parents of commit `hash`; refused when the repository has no such commit. */
-async function parentsOf(git: Git, hash: string): Promise<string[]> {
-	const out = await git.run(["rev-list", "--parents", "--max-count=1", hash, "--"], MB);
-	if (out.code !== 0 || out.text === "") throw refusal(messages.message("noCommit"));
+/**
+ * The parents of commit `hash`; refused when the repository has no such commit, or the caller may not see it. Every
+ * hash from a page goes through here.
+ */
+async function parentsOf(snapshot: Snapshot, hash: string): Promise<string[]> {
+	const out = await snapshot.git.run(["rev-list", "--parents", "--max-count=1", hash, "--"], MB);
+	const found = out.code === 0 && out.text !== "";
+	if (!found || !(await mayShow(snapshot, hash))) throw refusal(messages.message("noCommit"));
 	return words(out.text.trim()).slice(1);
 }
 
 /** The two ends of a diff; no `to`: the files on disk. `untracked`: the commit in which a stash keeps such files. */
 type Ends = { readonly from: string; readonly to: string | undefined; readonly untracked: string | undefined };
 
-async function endsOf(git: Git, { from, to }: Span): Promise<Ends> {
+async function endsOf(snapshot: Snapshot, { from, to }: Span): Promise<Ends> {
 	// The files on disk are always the newer end.
 	if (from === WORKING) throw refusal(messages.message("noCommit"));
-	const parents = to === WORKING ? undefined : await parentsOf(git, to);
+	const { names, emptyTree } = snapshot;
+	const parents = to === WORKING ? undefined : await parentsOf(snapshot, to);
 	const end = to === WORKING ? undefined : to;
 	if (from !== undefined) {
-		await parentsOf(git, from);
+		await parentsOf(snapshot, from);
 		return { from, to: end, untracked: undefined };
 	}
-	if (parents === undefined) {
-		const head = await git.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], KB);
-		return { from: head.code === 0 ? head.text.trim() : await emptyTree(git), to: end, untracked: undefined };
-	}
-	const stashed = parents.length === 3 && (await namesOf(git)).stashes.some(({ hash }) => hash === to);
-	return { from: parents[0] ?? (await emptyTree(git)), to: end, untracked: stashed ? parents[2] : undefined };
-}
-
-/** The tree without a file, in the repository's own kind of hash. */
-async function emptyTree(git: Git): Promise<string> {
-	return (await git.must(["hash-object", "-t", "tree", "/dev/null"], KB)).text.trim();
+	if (parents === undefined) return { from: names.head || emptyTree, to: end, untracked: undefined };
+	const stashed = parents.length === 3 && names.stashes.some(({ hash }) => hash === to);
+	return { from: parents[0] ?? emptyTree, to: end, untracked: stashed ? parents[2] : undefined };
 }
 
 /** `git diff` between `ends`, about `paths` alone where there are any. */
 function diff(git: Git, how: readonly string[], ends: readonly string[], paths: readonly string[], limit: number) {
-	return git.mustOnFiles(["diff", ...DIFF_FLAGS, ...how, ...ends, "--", ...paths], limit);
+	return git.must(["diff", ...DIFF_FLAGS, ...how, ...ends, "--", ...paths], limit);
 }
 
 /** The files `span` changed. */
-export async function filesOf(git: Git, span: Span): Promise<ChangedFiles> {
-	const { from, to, untracked } = await endsOf(git, span);
+export async function filesOf(snapshot: Snapshot, span: Span): Promise<ChangedFiles> {
+	const { git, emptyTree } = snapshot;
+	const { from, to, untracked } = await endsOf(snapshot, span);
 	const list = ["--raw", "--numstat", "-z"];
 	const [changed, stashed, disk] = await Promise.all([
 		diff(git, list, to === undefined ? [from] : [from, to], [], 16 * MB),
-		untracked === undefined ? undefined : diff(git, list, [await emptyTree(git), untracked], [], 16 * MB),
+		untracked === undefined ? undefined : diff(git, list, [emptyTree, untracked], [], 16 * MB),
 		to === undefined ? changesOnDisk(git, from) : undefined,
 	]);
 	const tracked = changedFiles(changed.text);
 	const files = [
 		...(disk === undefined ? tracked : disk.of(tracked)),
 		...changedFiles(stashed?.text ?? ""),
-		...(disk?.fresh ?? []).map((path): ChangedFile => ({ path, status: "added" })),
 	].sort(byPath);
 	return {
 		files: files.slice(0, FILES_MAX),
@@ -286,7 +212,8 @@ export async function filesOf(git: Git, span: Span): Promise<ChangedFiles> {
 
 /**
  * The files on disk against commit `from`. `git diff` also lists a file that only has another time than the index says:
- * `of` drops those, and marks the ones in conflict, which it calls modified.
+ * `of` drops those, and marks the ones in conflict, which it calls modified. It knows no untracked files: `of` adds
+ * them. One that the commit has is changed, not new, though Git was told to forget it since.
  */
 async function changesOnDisk(git: Git, from: string) {
 	const [status, staged] = await Promise.all([
@@ -295,24 +222,32 @@ async function changesOnDisk(git: Git, from: string) {
 	]);
 	const { fresh, conflicts, touched } = onDisk(status.text);
 	const inIndex = new Set(staged.text.split("\0"));
+	const untracked = new Set(fresh);
 	return {
-		fresh,
 		cut: status.cut || staged.cut,
-		of: (files: readonly ChangedFile[]) =>
-			files
-				.filter(({ path }) => touched.has(path) || inIndex.has(path))
-				.map((file): ChangedFile => (conflicts.has(file.path) ? { ...file, status: "conflict" } : file)),
+		of: (files: readonly ChangedFile[]): ChangedFile[] => {
+			const inCommit = new Set(
+				files.map(({ path, previous, status }) => (status === "deleted" ? path : previous)),
+			);
+			return [
+				...files
+					.filter(({ path }) => (touched.has(path) || inIndex.has(path)) && !untracked.has(path))
+					.map((file): ChangedFile => (conflicts.has(file.path) ? { ...file, status: "conflict" } : file)),
+				...fresh.map((path): ChangedFile => ({ path, status: inCommit.has(path) ? "modified" : "added" })),
+			];
+		},
 	};
 }
 
 /** The diff of one file in `span`. */
-export async function patchOf(git: Git, span: Span, path: string, previous: string | undefined) {
-	const { from, to, untracked } = await endsOf(git, span);
+export async function patchOf(snapshot: Snapshot, span: Span, path: string, previous: string | undefined) {
+	const { git, emptyTree } = snapshot;
+	const { from, to, untracked } = await endsOf(snapshot, span);
 	const paths = previous === undefined ? [path] : [previous, path];
-	if (to === undefined && (await isUntracked(git, path))) return untrackedPatch(git, path);
+	if (to === undefined && (await isUntracked(git, path))) return untrackedPatch(git, from, path);
 	let out = await diff(git, ["--unified=3"], to === undefined ? [from] : [from, to], paths, PATCH_MAX);
 	if (out.text === "" && untracked !== undefined)
-		out = await diff(git, ["--unified=3"], [await emptyTree(git), untracked], paths, PATCH_MAX);
+		out = await diff(git, ["--unified=3"], [emptyTree, untracked], paths, PATCH_MAX);
 	return wholeLines(out);
 }
 
@@ -321,12 +256,18 @@ async function isUntracked(git: Git, path: string): Promise<boolean> {
 	return out.text.split("\0").includes(path);
 }
 
-/** An untracked file as an added one. A folder is another repository inside this one: there is nothing to show. */
-async function untrackedPatch(git: Git, path: string) {
+/**
+ * An untracked file against the one commit `from` has there, or as an added one. A folder is another repository inside
+ * this one: there is nothing to show.
+ */
+async function untrackedPatch(git: Git, from: string, path: string) {
 	if (path.endsWith("/")) return { text: "", cut: false };
+	const before = `${from}:${path}`;
+	if ((await git.run(["cat-file", "-t", before], KB)).text.trim() === "blob")
+		return wholeLines(await diff(git, ["--unified=3"], [before], [path], PATCH_MAX));
 	// `./`: a file may be called `-`, which would mean the input.
 	const args = ["diff", "--no-index", ...DIFF_FLAGS, "--unified=3", "--", "/dev/null", `./${path}`];
-	const out = await git.runOnFiles(args, PATCH_MAX);
+	const out = await git.run(args, PATCH_MAX);
 	// 1 says that the two differ.
 	if (out.code > 1) throw refusal(messages.message("failed", out.error));
 	return wholeLines(out);
@@ -337,21 +278,17 @@ function wholeLines({ text, cut }: { readonly text: string; readonly cut: boolea
 }
 
 /** The commits `text` finds in the history of `chosen` branches (all without): by hash, name, message or author. */
-export async function findIn(git: Git, text: string, chosen: readonly string[] | undefined) {
-	const names = await namesOf(git);
-	const starts = startsOf(names, chosen);
-	if (starts.length === 0) return { found: [], cut: false };
-	const search = (by: string) =>
-		git.must(
-			["log", ...LOG_FLAGS, LOG_FORMAT, `-n${FOUND_MAX}`, "-i", "--fixed-strings", by, ...starts, "--"],
-			4 * MB,
-		);
+export async function findIn(snapshot: Snapshot, text: string, chosen: readonly string[] | undefined) {
+	const { git, names, from, empty } = snapshot;
+	if (empty) return { found: [], cut: false };
+	const how = [...LOG_FLAGS, LOG_FORMAT, `-n${FOUND_MAX}`, "-i", "--fixed-strings"];
+	const search = (by: string) => git.must(["log", ...how, by, startingAt(from), "--"], 4 * MB);
 	const wanted = text.toLowerCase();
 	const named = names.refs
 		.filter(({ label }) => (chosen === undefined || chosen.includes(label.ref)) && has(label.name, wanted))
 		.slice(0, FOUND_MAX);
 	const [hash, byMessage, byAuthor] = await Promise.all([
-		hashOf(git, wanted),
+		hashOf(snapshot, wanted),
 		search(`--grep=${text}`),
 		search(`--author=${text}`),
 	]);
@@ -378,11 +315,12 @@ function has(text: string, wanted: string): boolean {
 	return text.toLowerCase().includes(wanted);
 }
 
-/** The commit whose hash starts with `text`, if it is one and no other's does. */
-async function hashOf(git: Git, text: string): Promise<string | undefined> {
+/** The commit whose hash starts with `text`, if it is one the caller may see and no other's does. */
+async function hashOf(snapshot: Snapshot, text: string): Promise<string | undefined> {
 	if (!/^[0-9a-f]{4,64}$/.test(text)) return undefined;
-	const out = await git.run(["rev-parse", "--verify", "--quiet", `${text}^{commit}`], KB);
-	return out.code === 0 ? out.text.trim() : undefined;
+	const out = await snapshot.git.run(["rev-parse", "--verify", "--quiet", `${text}^{commit}`], KB);
+	const hash = out.text.trim();
+	return out.code === 0 && (await mayShow(snapshot, hash)) ? hash : undefined;
 }
 
 /** The commits `hashes`, which come from Git itself; a tag may lead to something else, which is left out. */
