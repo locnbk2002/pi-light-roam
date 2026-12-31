@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.web-search",
+  "version": "0.1.0",
+  "title": "Web search",
+  "description": "Gives the agents a web search: one question in, a short answer with its sources out, through an OpenAI provider of this Pi. Works only beside the guards of pi-light-kit, which check each question.",
+  "icon": "search",
+  "requires": ["pi.harness", "pi.providers"]
+}
