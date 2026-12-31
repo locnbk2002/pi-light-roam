@@ -5,6 +5,7 @@
 | Path | What |
 |---|---|
 | [`plugins/models`](plugins/models/README.md) | `locbt.models`: an ordered model list per place, told to the agents |
+| [`plugins/cli-sync`](plugins/cli-sync/README.md) | `locbt.cli-sync`: sessions of the pi CLI and Pi Roam in step, both ways. With an extension for the CLI |
 | `scripts/test-pi.sh` | A throwaway Pi on `127.0.0.1:8810`, separate from your own Pi |
 | `scripts/link-skills.mjs` | Links the pi-light kit's skills into Pi Roam |
 | `scripts/mac-install.sh` | Installs the kit and the models plugin on the Mac mini, for root alone. Guide: [docs/mac-install.md](docs/mac-install.md) |
