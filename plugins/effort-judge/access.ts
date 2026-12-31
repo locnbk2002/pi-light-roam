@@ -7,6 +7,7 @@
 
 import {
 	arr,
+	BACKGROUND_CONTEXT,
 	checkValue,
 	type Context,
 	map,
@@ -15,6 +16,7 @@ import {
 	type PiRoamPrincipal,
 	PluginError,
 	type Reference,
+	reportError,
 	type StoreSelf,
 	str,
 	until,
@@ -28,13 +30,15 @@ import {
 	type Api,
 	type AssistantMessage,
 	chord,
+	type ConversationId,
 	mergeHeaders,
 	type Model,
 	normalizeContext,
+	recordUsage,
 	type ToolExecutionApi,
 	type Usage,
 } from "@earendil-works/pi-roam/v1/worker";
-import { HeldThings, type InterfaceHeld, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { HeldThings, type InterfaceHeld, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ModelProviderCode } from "@earendil-works/pi-roam/v1/worker/providers";
 import { type Candidate, failureOf } from "./judge.ts";
 import type { ModelList, ModelName, Rows } from "./level.ts";
@@ -58,19 +62,15 @@ export type JudgeAccess = {
 	readonly list: (context: Context) => Promise<ModelList | undefined>;
 	/** The models the session's agents may use, by provider. */
 	readonly rows: (context: Context) => Promise<Rows>;
-	/** A model as a judge; `spent` is told what each answer cost. */
-	readonly candidate: (
-		name: ModelName,
-		api: Pick<ToolExecutionApi, "models">,
-		spent: (usage: Usage) => void,
-		context: Context,
-	) => Candidate;
+	/** A model as a judge for a call of `api`'s conversation, which its answers' cost is added to. */
+	readonly candidate: (name: ModelName, api: Pick<ToolExecutionApi, "models" | "conversationId">, context: Context) => Candidate;
 };
 
 /** Follows, for as long as `self` lives, what the session's agents may use. */
 export function judgeAccess(self: StoreSelf<PiRoamPrincipal>): JudgeAccess {
 	const code = self.registry(ModelProviderCode);
 	const held = self.registry(HeldThings);
+	const harness = self.registry(SessionHarness);
 	let providers: readonly InterfaceHeld<typeof ModelProvider>[] = [];
 	let workspace: WorkspaceId | undefined;
 	thingHarness(self, ModelProvider, (things, { here }) => {
@@ -114,6 +114,23 @@ export function judgeAccess(self: StoreSelf<PiRoamPrincipal>): JudgeAccess {
 				.result();
 	};
 
+	/**
+	 * Adds what an answer cost to the conversation at once, and not through the call: the money is spent, also when the
+	 * call is stopped, waits for a person or never starts anything.
+	 */
+	const record = async (conversation: ConversationId, { provider, model }: ModelName, usage: Usage): Promise<void> => {
+		const open = harness.value;
+		if (usage.totalTokens === 0 || open === undefined || open.closing) return;
+		try {
+			await open.durable.commit(
+				(tx) => recordUsage(tx, conversation, "models", `${provider}/${model}`, usage),
+				BACKGROUND_CONTEXT,
+			);
+		} catch (error) {
+			reportError("effort-judge: recording what the judge cost", error, BACKGROUND_CONTEXT);
+		}
+	};
+
 	return {
 		list: async (context) => {
 			const ref = held.value?.things.get(MODEL_LISTS)?.at(-1)?.ref as ListRef | undefined;
@@ -131,7 +148,7 @@ export function judgeAccess(self: StoreSelf<PiRoamPrincipal>): JudgeAccess {
 				return models.list({}, ctx);
 			}, context),
 
-		candidate: (name, api, spent, context) => ({
+		candidate: (name, api, context) => ({
 			...name,
 			ask: async ({ systemPrompt, user }, stop) => {
 				let request;
@@ -149,7 +166,7 @@ export function judgeAccess(self: StoreSelf<PiRoamPrincipal>): JudgeAccess {
 					{ systemPrompt, messages: [{ role: "user", content: user, timestamp: Date.now() }] },
 					{ maxTokens: MAX_TOKENS, maxRetries: 0, cacheRetention: "none", signal: stop },
 				);
-				spent(answer.usage);
+				await record(api.conversationId, name, answer.usage);
 				if (answer.stopReason === "error" || answer.stopReason === "aborted") return failureOf(answer.errorMessage ?? "");
 				return { text: answer.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("") };
 			},

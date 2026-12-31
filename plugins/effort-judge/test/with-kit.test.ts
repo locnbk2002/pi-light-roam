@@ -40,8 +40,11 @@ async function askForStarts(kit: string): Promise<void> {
 	await writeFile(file, text.replace(at, at + rule));
 }
 
+/** The questions answered so far; an answered one may stay in the list for a moment. */
+const answered = new Set<string>();
+
 /** The next question to the owner, with the call's arguments as the card shows them. */
-const asked = (seen: ReadonlySet<string>) =>
+const asked = () =>
 	world.asOwner(async (ctx) => {
 		const inbox = await ctx.get(RequestInbox, {});
 		const bound = withAbortSignal(AbortSignal.timeout(30_000), ctx);
@@ -49,7 +52,7 @@ const asked = (seen: ReadonlySet<string>) =>
 		try {
 			for (;;) {
 				const now = inbox.revision.value;
-				const row = (await inbox.actionablePage({ limit: 100 }, ctx)).rows.find(({ request }) => !seen.has(request));
+				const row = (await inbox.actionablePage({ limit: 100 }, ctx)).rows.find(({ request }) => !answered.has(request));
 				if (row !== undefined) {
 					const input = row.input as unknown as { readonly text: string; readonly digest: string };
 					return { request: row.request, digest: input.digest, args: JSON.parse(input.text) as { model: { thinking: string } } };
@@ -63,11 +66,10 @@ const asked = (seen: ReadonlySet<string>) =>
 
 /** Answers the questions of the calls one after the other with `answers`; the level each of them showed. */
 async function answer(...answers: readonly boolean[]): Promise<string[]> {
-	const seen = new Set<string>();
 	const levels: string[] = [];
 	for (const allow of answers) {
-		const { request, digest, args } = await asked(seen);
-		seen.add(request);
+		const { request, digest, args } = await asked();
+		answered.add(request);
 		levels.push(args.model.thinking);
 		await world.asOwner(async (ctx) => (await ctx.get(Request, { request })).answer!({ answer: { allow, card: digest } }, ctx));
 	}
@@ -89,6 +91,7 @@ async function approveAutomatically(session: SessionId): Promise<void> {
 	});
 }
 
+const NOT_RUN = /spawn did not run: this call was not checked\. Make it again/;
 const started = () => world.models.agents.filter(({ model }) => model === CHILD);
 
 describe("a hook that changes the level of a start", () => {
@@ -135,6 +138,53 @@ for (const name of ["a-judge", "z-judge"]) {
 			assert.deepEqual(await answer(true, true), ["medium", "high"]);
 			await running;
 			assert.deepEqual(started().map(({ level }) => level), ["high"]);
+		});
+
+		// The gate lets a checked call run once. Behind the judge it refuses to run the first call again after a restart; in
+		// front of it only the new call is left to run, which is checked from the start.
+		const outside = name === "z-judge";
+		it(`${outside ? "goes on" : "starts nothing and says so"} when a restart comes before the second answer`, async () => {
+			await start(JUDGE, name, "asks");
+			const running = world.run(await world.session(), await call());
+			assert.deepEqual(await answer(true), ["medium"]);
+			assert.equal((await asked()).args.model.thinking, "high");
+			await world.restart();
+			if (outside) assert.deepEqual(await answer(true), ["high"]);
+			assert.match(await running, outside ? /one: high, chosen by/ : NOT_RUN);
+			assert.deepEqual(started().map(({ level }) => level), outside ? ["high"] : []);
+			assert.equal(world.models.judged.length, 1);
+		});
+
+		it(`${outside ? "goes on" : "starts nothing and says so"} when a restart comes while the judge is asked`, async () => {
+			await start(JUDGE, name);
+			const judging = Promise.withResolvers<void>();
+			world.models.judge(() => {
+				judging.resolve();
+				return "never";
+			});
+			const running = world.run(await world.session(), await call());
+			await judging.promise;
+			world.models.judge(() => '{"level":"high"}');
+			await world.restart();
+			assert.match(await running, outside ? /one: high, chosen by/ : NOT_RUN);
+			assert.deepEqual(started().map(({ level }) => level), outside ? ["high"] : []);
+		});
+
+		it("starts no second subagent when a restart cuts off one that has begun, and says so", async () => {
+			await start(JUDGE, name);
+			const done = Promise.withResolvers<void>();
+			world.models.hold(CHILD, done.promise);
+			for (const level of ["high", "medium"]) {
+				world.models.judge(() => JSON.stringify({ level }));
+				const args = { name: level, task: `Work as ${level}.`, model: await world.choice(CHILD), once: true };
+				const running = world.run(await world.session(), spawnCode(args));
+				await world.models.seen(CHILD, ({ text }) => text.includes(args.task));
+				await world.restart();
+				const read = await running;
+				assert.match(read, /interrupted by a restart and may have partially run/);
+				assert.doesNotMatch(read, NOT_RUN);
+			}
+			done.resolve();
 		});
 
 		it("starts nothing when a person declines the chosen level", async () => {

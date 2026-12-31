@@ -5,6 +5,11 @@
 // switched on later behind the gate. So the call as the agent made it is checked like any other, and when the level is to
 // be another one, the call makes a new call of the same tool with the changed level. That one passes every hook and lock
 // from the start, whatever the order: what is checked, or approved by a person, is what runs.
+//
+// Choosing a level and the checks of the new call take time, and a restart of Pi Roam can come in between. So the call says
+// that it may be run again: Pi Roam then goes on with it instead of dropping the start. The start itself is marked with
+// the call just before it, and a marked one never runs a second time. A gate in front of the judge may still refuse to run
+// a call again. The result then says whether a subagent may have started.
 
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
@@ -12,18 +17,19 @@ import {
 	defineExtension,
 	type Extension,
 	hook,
+	type HookApi,
+	LiveDoc,
 	type NestedToolExecutionResult,
 	type TaskId,
 	type ToolDiagnostic,
 	type ToolExecutionApi,
 	type ToolExecutionResult,
 	ToolTask,
-	type Usage,
 	type Wrap,
 } from "@earendil-works/pi-roam/v1/worker";
 import type { JudgeAccess } from "./access.ts";
 import { type Cooldowns, FALLBACK, JUDGE_MS, judge } from "./judge.ts";
-import { JUDGE_ROLE, judgeModels, listedLevel, requestedLevel } from "./level.ts";
+import { headerOf, JUDGE_ROLE, judgeModels, levelsOf, runsAt, type Saved, savedLevel } from "./level.ts";
 import { JUDGE_TEXT, SECTION } from "./prompt.ts";
 import { within } from "./within.ts";
 
@@ -32,6 +38,16 @@ export const SPAWN = "pi__subagents__tools__spawn";
 
 /** The key of the call with the chosen level; a call's id ends with its key. */
 const JUDGED = "effort-judge";
+
+/** What is kept with a call over a restart: its first run, what was decided for it, and that its start began. */
+const FIRST = "locbt.effort-judge.first";
+const DECIDED = "locbt.effort-judge.decided";
+const BEGUN = "locbt.effort-judge.begun";
+
+/** What is said about a start that a restart cut off once it had begun. A one-shot is archived when it is done. */
+const CUT_OFF =
+	"Starting this subagent was interrupted by a restart and may have partially run. It is not started again: " +
+	"pi__subagents__tools__list({ archived: true }) says whether it is there";
 
 /** How long the look at the models and the model list takes at most, in milliseconds; part of the judge's time. */
 const LOOKUP_MS = 3000;
@@ -46,8 +62,8 @@ type SpawnArgs = {
 
 type SpawnTool = Parameters<Extract<Wrap, { readonly kind: "tool" }>["wrap"]>[0];
 
-/** The model and level to start with (`undefined`: as the call says), who chose it, and what asking cost. */
-type Decision = { readonly model?: ModelChoice; readonly by: string; readonly usage?: Usage };
+/** The model and level to start with (none: as the call says), and what to say about it (none: nothing was to choose). */
+type Decision = { readonly model?: ModelChoice; readonly by?: string };
 
 export function judgeExtension({
 	name,
@@ -64,22 +80,16 @@ export function judgeExtension({
 	/** What to say about a start, by its call, until its script's result carries it. */
 	const said = new Map<TaskId, string>();
 	const ofScript = new Map<TaskId, string[]>();
+	/** The calls that came as far as the judge since this worker started. */
+	const reached = new Set<TaskId>();
 
-	const decide = async (args: SpawnArgs, api: ToolExecutionApi, context: Context): Promise<Decision | undefined> => {
+	const decide = async (args: SpawnArgs, api: ToolExecutionApi, context: Context): Promise<Decision> => {
 		const end = performance.now() + ms;
 		const { model: running } = await api.agent(context);
 		// A fork without a model of its own continues the agent's conversation as it is, and its paid prompt cache.
-		if (running === undefined || (!args.model && args.context === "fork")) return undefined;
+		if (running === undefined || (!args.model && args.context === "fork")) return {};
 		const own = { provider: running.provider, model: running.modelId } as Pick<ModelChoice, "provider" | "model">;
 		const name = args.model ?? own;
-		const at = (thinking: ThinkingLevel, by: string, usage?: Usage): Decision => ({
-			model: { provider: name.provider, model: name.model, thinking },
-			by: `${thinking}, ${by}`,
-			...(usage === undefined ? {} : { usage }),
-		});
-
-		const requested = requestedLevel(args.task);
-		if (requested !== undefined) return at(requested, "asked for by the person, as the agent says");
 
 		const lookup = Math.min(LOOKUP_MS, ms);
 		const [listed, offered] = await Promise.allSettled([
@@ -87,56 +97,67 @@ export function judgeExtension({
 			within(lookup, context, access.rows),
 		]);
 		context.abortSignal?.throwIfAborted();
-		// Perhaps a person set the level there, so it is not replaced by a guess.
+		// Perhaps a person set the level there, so nothing replaces the call's.
 		if (listed.status === "rejected") return { by: "as the agent asked, because the model list could not be read" };
 		const list = listed.value;
 		const rows = offered.status === "fulfilled" ? offered.value : undefined;
-		const set = list === undefined ? undefined : listedLevel(list, name, args.model?.thinking, rows);
-		if (set !== undefined) return at(set, "set in the model list");
-
-		const levels = rows
-			?.find(({ provider }) => provider === name.provider)
-			?.models.find(({ model }) => model === name.model)?.thinkingLevels;
-		// Nothing to choose, so nothing is sent.
-		if (levels !== undefined && levels.length < 2) return undefined;
-		if (rows === undefined) {
-			const why = "because Pi Roam did not say in time which models there are";
-			// The list may name this provider by its name, which nobody can compare now.
-			return list === undefined ? at(FALLBACK, why) : { by: `as the agent asked, ${why}` };
-		}
-		let usage: Usage | undefined;
-		const spent = (more: Usage) => {
-			usage = usage === undefined ? more : both(usage, more);
+		const levels = levelsOf(name, rows);
+		/** Starts at the level the model really runs at, so that what is said is what happens. */
+		const at = (level: ThinkingLevel, by: string): Decision => {
+			const thinking = runsAt(level, levels);
+			const instead = thinking === level ? "" : ` (the model has no ${level})`;
+			return { model: { provider: name.provider, model: name.model, thinking }, by: `${thinking}${instead}, ${by}` };
 		};
-		const candidates = judgeModels(list, rows, own).map((each) => access.candidate(each, api, spent, context));
+
+		const { role, level: requested } = headerOf(args.task);
+		const saved: Saved = list === undefined ? { kind: "none" } : savedLevel(list, name, { asked: args.model?.thinking, role }, rows);
+		const late = "because Pi Roam did not say in time which models there are";
+		if (saved.kind === "set") return at(saved.level, "set in the model list");
+		if (saved.kind === "perhaps")
+			return at(saved.level, `kept because the model list sets it for ${saved.role} and the call names no role in it`);
+		if (saved.kind === "unknown") return { by: `as the agent asked, ${late}` };
+		// Nothing to choose, so nothing is sent.
+		if (levels !== undefined && levels.length < 2) return {};
+		if (requested !== undefined) return at(requested, "asked for in the call");
+		if (rows === undefined) return at(FALLBACK, late);
+
+		const candidates = judgeModels(list, rows, own).map((each) => access.candidate(each, api, context));
 		if (candidates.length === 0)
 			return at(FALLBACK, `because no model that can judge is on offer (role \`${JUDGE_ROLE}\` in the model list)`);
 		const found = await judge(args.task, candidates, cooldowns, { ms: end - performance.now(), stop: context.abortSignal });
-		return at(found.level, "model" in found ? `chosen by ${found.model}` : `because ${found.failed}`, usage);
+		return at(found.level, "model" in found ? `chosen by ${found.model}` : `because ${found.failed}`);
+	};
+
+	/** What was decided for this call: before a restart, else now. */
+	const decided = async (args: SpawnArgs, api: ToolExecutionApi, context: Context): Promise<Decision> => {
+		const before = await api.memo<Decision>(DECIDED, context);
+		if (before !== undefined) return before;
+		let decision: Decision;
+		try {
+			decision = await decide(args, api, context);
+		} catch {
+			// Only a stopped call ends here. Whatever else went wrong, the subagent starts.
+			context.abortSignal?.throwIfAborted();
+			decision = { by: "as the agent asked, because the judge failed" };
+		}
+		return api.memo<Decision>(DECIDED, decision, context);
 	};
 
 	const wrap = (tool: SpawnTool): SpawnTool => ({
 		...tool,
+		// True of all that happens before `startOnce`, which sees to the rest.
+		replay: "safe",
 		execute: async (args: SpawnArgs, api, context) => {
-			if (api.callId.endsWith(`/${JUDGED}`)) return tool.execute(args, api, context);
-			let decision: Decision | undefined;
-			try {
-				decision = await decide(args, api, context);
-			} catch {
-				// Only a stopped call ends here. Whatever else went wrong, the subagent starts.
-				context.abortSignal?.throwIfAborted();
-				decision = { by: "as the agent asked, because the judge failed" };
-			}
-			if (decision === undefined) return tool.execute(args, api, context);
-			const { model, by, usage } = decision;
-			said.set(api.taskId, `${args.name}: ${by}`);
-			const same =
-				model === undefined ||
-				(args.model?.provider === model.provider && args.model.model === model.model && args.model.thinking === model.thinking);
-			const result = same
-				? await tool.execute(args, api, context)
-				: resultOf(await api.executeTool(SPAWN, { ...args, model }, context, { key: JUDGED }));
-			return usage === undefined || result.kind !== undefined ? result : { ...result, usage };
+			reached.add(api.taskId);
+			if (api.callId.endsWith(`/${JUDGED}`)) return startOnce(tool, args, api, context);
+			const again = !(await isFirst(api, FIRST, context));
+			if (again && (await api.memo(BEGUN, context)) !== undefined) throw new Error(CUT_OFF);
+			const { model, by } = await decided(args, api, context);
+			if (by !== undefined) said.set(api.taskId, `${args.name}: ${by}`);
+			// The checks of a call hold for one run of it, so after a restart only a new call can start anything.
+			if (!again && isSame(args.model, model)) return startOnce(tool, args, api, context);
+			const judged = model === undefined ? args : { ...args, model };
+			return resultOf(await api.executeTool(SPAWN, judged, context, { key: JUDGED }));
 		},
 	});
 
@@ -153,7 +174,10 @@ export function judgeExtension({
 			hook(ToolTask, {
 				// A start's own result goes to its script. What was chosen stands on the script's result, where the agent reads
 				// it and the page shows it to people.
-				afterTool: async (call, result, api) => {
+				afterTool: async (call, result, api, context) => {
+					const refused = !reached.delete(api.taskId) && result.diagnostics?.some(({ code }) => code === "tool_error");
+					if (call.name === SPAWN && refused && (await mayHaveBegun(call.arguments as SpawnArgs, api, context)))
+						return { ...result, diagnostics: [{ severity: "error", code: "interrupted", message: CUT_OFF }] };
 					const line = said.get(api.taskId);
 					said.delete(api.taskId);
 					if (call.parent !== undefined) {
@@ -179,7 +203,37 @@ const noteOf = (code: string, lines: readonly string[]): ToolDiagnostic => ({
 	message: `Thinking levels of the subagents started: ${lines.join("; ")}.`,
 });
 
-/** The result of the call with the chosen level as this call's own. Its cost is counted there. */
+/** Whether this is the first run of the call that comes to `point`; kept over a restart before anything goes on. */
+async function isFirst(api: ToolExecutionApi, point: string, context: Context): Promise<boolean> {
+	const run = crypto.randomUUID();
+	return (await api.memo(point, run, context)) === run;
+}
+
+/**
+ * Starts the subagent, unless an earlier run of this call began to: that one may have started it before a restart cut it
+ * off, and nobody can tell.
+ */
+async function startOnce(tool: SpawnTool, args: SpawnArgs, api: ToolExecutionApi, context: Context) {
+	if (!(await isFirst(api, BEGUN, context))) throw new Error(CUT_OFF);
+	return tool.execute(args, api, context);
+}
+
+/** Whether a call cut off by a restart may have started its subagent, itself or through the new call it made. */
+async function mayHaveBegun(args: SpawnArgs, api: HookApi, context: Context): Promise<boolean> {
+	if ((await api.memo(BEGUN, context)) !== undefined) return true;
+	const decision = await api.memo<Decision>(DECIDED, context);
+	if (decision === undefined || isSame(args.model, decision.model)) return false;
+	const live = await api.snapshot(LiveDoc, api.conversationId, context);
+	const made = live?.nestedTools?.find(({ parentTaskId }) => parentTaskId === api.taskId);
+	// Still at its checks, such as a question to a person.
+	return made?.status !== "sleeping" && made?.status !== "pending";
+}
+
+const isSame = (asked: ModelChoice | null | undefined, model: ModelChoice | undefined) =>
+	model === undefined ||
+	(asked?.provider === model.provider && asked.model === model.model && asked.thinking === model.thinking);
+
+/** The result of the call with the chosen level as this call's own. */
 function resultOf({
 	isError,
 	structuredOutput,
@@ -192,23 +246,5 @@ function resultOf({
 		...(structuredOutput === undefined ? {} : { structuredOutput }),
 		...(details === undefined ? {} : { details }),
 		diagnostics,
-	};
-}
-
-/** What two answers cost together. */
-function both(a: Usage, b: Usage): Usage {
-	return {
-		input: a.input + b.input,
-		output: a.output + b.output,
-		cacheRead: a.cacheRead + b.cacheRead,
-		cacheWrite: a.cacheWrite + b.cacheWrite,
-		totalTokens: a.totalTokens + b.totalTokens,
-		cost: {
-			input: a.cost.input + b.cost.input,
-			output: a.cost.output + b.cost.output,
-			cacheRead: a.cost.cacheRead + b.cost.cacheRead,
-			cacheWrite: a.cost.cacheWrite + b.cost.cacheWrite,
-			total: a.cost.total + b.cost.total,
-		},
 	};
 }

@@ -1,5 +1,6 @@
 // A real Pi Roam server with real session workers on throwaway folders, its providers from `models.json` served by the
 // stand-in. No sign-in, and no network but the stand-in.
+import assert from "node:assert/strict";
 import { cp, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
@@ -13,6 +14,7 @@ import {
 	ThingsList,
 	until,
 	uuidv7,
+	withAbortSignal,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
@@ -20,7 +22,7 @@ import { ControlPlugins } from "@earendil-works/pi-roam/v1/control";
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionControl, SessionSpend, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner as machineOwner, type PagePerson, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { ModelListKind, type ModelListValue } from "../../models/contract.ts";
 import { ProviderKind } from "./provider-kind/contract.ts";
@@ -90,12 +92,7 @@ export class World {
 				const made = { workspace: await things.pi({}, ctx), name: "Work", input: { folder: work }, by: world.by };
 				return (await makeWorkspace(things, Project, made, ctx)).workspace;
 			});
-			if (judges.length > 0) {
-				const input = { address: world.models.url, models: [...judges] };
-				await world.asServer(async (ctx) =>
-					makeThing(await ctx.get(Things, {}), ProviderKind, { workspace: world.project, name: "Judges", input, by: world.by }, ctx),
-				);
-			}
+			if (judges.length > 0) await world.account("Judges", judges);
 			return world;
 		} catch (error) {
 			await world.close();
@@ -122,6 +119,36 @@ export class World {
 		return this.asOwner(async (ctx) =>
 			(await ctx.get(ControlPlugins, {})).switch!({ plugins: ["locbt.effort-judge"], on }, ctx),
 		);
+	}
+
+	/** Stops Pi Roam and starts it again on the same data: the sessions' work goes on where it can. */
+	async restart(): Promise<void> {
+		this.server = await this.server.restart(context);
+	}
+
+	/** Stops what the session's agent does, as a person's Stop. */
+	stop(session: SessionId): Promise<unknown> {
+		return this.asServer(async (ctx) => (await ctx.get(SessionControl, { session })).stop({}, ctx));
+	}
+
+	/** What the session spent in dollars, once that is more than nothing. Only the judges' models cost something. */
+	spent(session: SessionId): Promise<number> {
+		return this.asOwner(async (ctx) => {
+			const { spend } = await ctx.get(SessionSpend, { session });
+			assert.ok(spend);
+			const total = () => (spend.value?.conversations ?? []).reduce((sum, { costs }) => sum + costs.total, 0);
+			await until(spend, () => total() > 0, withAbortSignal(AbortSignal.timeout(15_000), ctx));
+			return total();
+		});
+	}
+
+	/** Gives the project an account called `name` with a plain sign-in and these models of the judges'. */
+	account(name: string, models: readonly string[]): Promise<ProviderId> {
+		const input = { address: this.models.url, models: [...models] };
+		return this.asServer(async (ctx) => {
+			const made = { workspace: this.project, name, input, by: this.by };
+			return (await makeThing(await ctx.get(Things, {}), ProviderKind, made, ctx)).thing as string as ProviderId;
+		});
 	}
 
 	/** Writes a file of the Pi's own config folder, which it follows. */
@@ -187,6 +214,11 @@ export class World {
 		const task = `Work as ${name}.`;
 		const read = await this.run(session, spawnCode({ name, task, ...args }));
 		return { read, first: await this.models.seen(CHILD, ({ text }) => text.includes(`Work as ${name}.`)) };
+	}
+
+	/** Starts subagent `name` on a model of the judges' accounts; what the main agent read. */
+	async spawnOn(session: SessionId, name: string, model: { provider: string; model: string; thinking: ThinkingLevel }) {
+		return { read: await this.run(session, spawnCode({ name, task: `Work as ${name}.`, model })) };
 	}
 
 	async close(): Promise<void> {

@@ -12,6 +12,7 @@ const start = async (options?: WorldOptions) => {
 };
 afterEach(() => world?.close());
 
+const CUT_OFF = /interrupted by a restart and may have partially run\. It is not started again/;
 const said = (read: string) => /Thinking levels of the subagents started: ([^\n]*)/.exec(read)?.[1];
 
 it("sets the level the small model chose, and says so", async () => {
@@ -55,21 +56,103 @@ it("keeps a level a person set in the model list, also a medium, and judges an a
 it("judges a model whose level is automatic in the list", async () => {
 	const session = await start({ plugins: [JUDGE, MODELS] });
 	const { provider, model } = await world.choice(CHILD);
-	await world.list({ models: [{ provider, model }], roles: { counsel: { provider, model, thinking: "high" } } });
-	const judged = await world.spawn(session, "one", { model: { provider, model, thinking: "medium" } });
+	await world.list({ models: [{ provider, model }], roles: { counsel: { provider, model, thinking: "medium" } } });
+	const asked = { model: { provider, model, thinking: "medium" } };
+	const judged = await world.spawn(session, "one", { ...asked, task: "role: debugger\nWork as one." });
 	assert.equal(judged.first.level, "low");
-	const role = await world.spawn(session, "two", { model: { provider, model, thinking: "high" } });
-	assert.equal(role.first.level, "high");
-	assert.equal(said(role.read), "two: high, set in the model list.");
+	const role = await world.spawn(session, "two", { ...asked, task: "role: counsel\nWork as two." });
+	assert.equal(role.first.level, "medium");
+	assert.equal(said(role.read), "two: medium, set in the model list.");
+	// It may be for `counsel`, so the level a person set for that stays.
+	const unnamed = await world.spawn(session, "three", asked);
+	assert.equal(unnamed.first.level, "medium");
+	assert.equal(
+		said(unnamed.read),
+		"three: medium, kept because the model list sets it for counsel and the call names no role in it.",
+	);
+	assert.equal(world.models.judged.length, 1);
 });
 
-it("keeps a level the person asked for in words", async () => {
-	const session = await start();
-	const task = "requestedLevel: xhigh\nWork as one.";
-	const { read, first } = await world.spawn(session, "one", { task, model: await world.choice(CHILD) });
-	assert.equal(first.level, "xhigh");
-	assert.equal(said(read), "one: xhigh, asked for by the person, as the agent says.");
+it("uses a level asked for in the call where the list sets none", async () => {
+	const session = await start({ plugins: [JUDGE, MODELS] });
+	const { provider, model } = await world.choice(CHILD);
+	await world.list({ models: [{ provider, model, thinking: "medium" }], roles: { tester: { provider, model } } });
+	const asked = { model: { provider, model, thinking: "low" } };
+	const set = await world.spawn(session, "one", { ...asked, task: "requestedLevel: xhigh\nWork as one." });
+	assert.equal(set.first.level, "medium");
+	assert.equal(said(set.read), "one: medium, set in the model list.");
+	const open = await world.spawn(session, "two", { ...asked, task: "role: tester\nrequestedLevel: max\nWork as two." });
+	assert.equal(open.first.level, "xhigh");
+	assert.equal(said(open.read), "two: xhigh, asked for in the call.");
 	assert.equal(world.models.judged.length, 0);
+});
+
+it("says the level the model really runs at", async () => {
+	const session = await start({ plugins: [JUDGE, MODELS] });
+	const { provider, model } = await world.choice(CHILD);
+	await world.list({ models: [{ provider, model, thinking: "max" }], roles: {} });
+	const { read, first } = await world.spawn(session, "one", { model: { provider, model, thinking: "low" } });
+	assert.equal(first.level, "xhigh");
+	assert.equal(said(read), "one: xhigh (the model has no max), set in the model list.");
+});
+
+it("skips an entry that names one of two accounts of the same name, as Settings does", async () => {
+	const session = await start({ plugins: [JUDGE, MODELS] });
+	const provider = await world.account("Shared", ["judge-test"]);
+	await world.account("Shared", ["judge-test"]);
+	await world.list({ models: [{ provider: "Shared", model: "judge-test", thinking: "high" }], roles: {} });
+	const { read } = await world.spawnOn(session, "one", { provider, model: "judge-test", thinking: "medium" });
+	assert.equal(said(read), "one: low, chosen by claude-haiku-5-5.");
+});
+
+it("asks another account for the small model when the agent's own can't be used", async () => {
+	const session = await start({ providers: { agents: [MAIN, CHILD, "claude-haiku-5-5"] } });
+	const { read, first } = await world.spawn(session, "one", { model: await world.choice(CHILD) });
+	assert.equal(first.level, "low");
+	assert.equal(said(read), "one: low, chosen by claude-haiku-5-5.");
+});
+
+it("starts the subagent, once, when Pi Roam restarts while the judge is asked", async () => {
+	const session = await start();
+	const asked = Promise.withResolvers<void>();
+	world.models.judge(() => {
+		asked.resolve();
+		return "never";
+	});
+	const running = world.run(session, spawnCode({ name: "one", task: "Work as one.", model: await world.choice(CHILD) }));
+	await asked.promise;
+	world.models.judge(() => '{"level":"high"}');
+	await world.restart();
+	assert.equal(said(await running), "one: high, chosen by claude-haiku-5-5.");
+	assert.equal((await world.models.seen(CHILD)).level, "high");
+	assert.equal(world.models.agents.filter(({ model }) => model === CHILD).length, 1);
+});
+
+it("starts no second subagent when a restart cuts off one that has begun, and says so", async () => {
+	const session = await start();
+	const answered = Promise.withResolvers<void>();
+	world.models.hold(CHILD, answered.promise);
+	const code = spawnCode({ name: "one", task: "Work as one.", model: await world.choice(CHILD), once: true });
+	const running = world.run(session, code);
+	await world.models.seen(CHILD);
+	await world.restart();
+	assert.match(await running, CUT_OFF);
+	answered.resolve();
+	assert.equal(world.models.judged.length, 1);
+	const names = "return (await tools.pi__subagents__tools__list({ archived: true })).agents.map(({ name }) => name).join();";
+	assert.match(await world.run(session, names), /\bone\b/);
+});
+
+it("counts what the judge cost, also when the start is stopped before it is done", async () => {
+	const session = await start();
+	const never = Promise.withResolvers<void>();
+	world.models.hold(CHILD, never.promise);
+	const code = spawnCode({ name: "one", task: "Work as one.", model: await world.choice(CHILD), once: true });
+	void world.run(session, code).catch(() => {});
+	await world.models.seen(CHILD);
+	await world.stop(session);
+	never.resolve();
+	assert.equal((await world.spent(session)).toFixed(6), "0.000110");
 });
 
 it("starts the subagent at medium when the judge never answers", async () => {

@@ -1,5 +1,5 @@
-// Whose level counts for a subagent, before any model is asked: one a person set on purpose, in words or in the model
-// list. And which models may judge. Pure.
+// Whose level counts for a subagent before any model is asked: one a person set in the model list, else one asked for in
+// the call. And which models may judge. Pure.
 
 import { THINKING_LEVELS, type ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
@@ -10,6 +10,9 @@ export const JUDGE_ROLE = "effort-judge";
 /** The small models that judge when a person chose none, the first one first: the same as in the Pi CLI's pi-light. */
 const JUDGE_MODELS = ["claude-haiku-5-5", "gpt-5.6-luna"];
 
+/** How many accounts of each small model are asked, so that every one gets a fair part of the time. */
+const ACCOUNTS = 2;
+
 export type ModelName = { readonly provider: string; readonly model: string };
 
 /** An entry of the model list. With `account` it was picked in Settings, and `provider` is an id and never a name. */
@@ -19,75 +22,131 @@ export type ModelList = { readonly models: readonly ListEntry[]; readonly roles:
 /** What is read of Pi Roam's list of the models on offer. */
 export type Rows = readonly Pick<ProviderRows, "provider" | "name" | "models">[];
 
+/** What a task says about its own start: the subagent's role, and a level that was asked for. */
+export type Header = { readonly role?: string; readonly level?: ThinkingLevel };
+
+/** The levels that a task can ask for: up to the judge's highest. */
+const ASKABLE = THINKING_LEVELS.slice(0, THINKING_LEVELS.indexOf("xhigh") + 1);
+
 /**
- * The level the person asked for in words, as the agent hands it on: a line at the task's start, before or after its
- * `solutionSpace:` line. Further down it is part of the task, such as a quoted text, and does not count.
+ * The lines `role:` and `requestedLevel:` at the task's very start, in any order beside its `solutionSpace:` line.
+ * Further down a line is part of the task, such as a quoted text, and does not count.
  */
-export function requestedLevel(task: string): ThinkingLevel | undefined {
-	const lines = task.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
-	for (const line of lines.slice(0, 2)) {
-		const word = /^requestedLevel\s*:\s*([a-z]+)$/i.exec(line)?.[1]?.toLowerCase();
-		const level = THINKING_LEVELS.find((each) => each === word);
-		if (level !== undefined) return level;
+export function headerOf(task: string): Header {
+	let role: string | undefined;
+	let level: ThinkingLevel | undefined;
+	for (const line of task.split(/\r?\n/).filter((each) => each.trim() !== "")) {
+		const key = /^\s*(role|requestedLevel|solutionSpace)\s*:/i.exec(line);
+		if (key === null) break;
+		const value = folded(line.slice(key[0].length));
+		const name = folded(key[1]!);
+		if (name === "role" && value !== "") role ??= value;
+		if (name === "requestedlevel") {
+			const asked = THINKING_LEVELS.find((each) => each === value);
+			if (asked !== undefined) level ??= runsAt(asked, ASKABLE);
+		}
 	}
-	return undefined;
+	return { ...(role === undefined ? {} : { role }), ...(level === undefined ? {} : { level }) };
 }
 
 /**
- * The level a person set for model `name` in the model list; `undefined` when it is automatic there or not in it.
- *
- * A call does not say for which role it is. So `asked`, the level in the call, counts as the role's when some entry of
- * that model has it. Any other level is the agent's own idea, and the model's entry in the list decides; without one, the
- * roles do when they agree.
+ * What the model list says about a start:
+ * - `set`: a person set this level for the entry that applies.
+ * - `perhaps`: the call does not say which entry applies, and it has the level that a person set for `role`.
+ * - `unknown`: a person may have set a level, but whose model that entry names can't be told without the models on offer.
+ * - `none`: the level is automatic, or the model is not in the list.
  */
-export function listedLevel(
+export type Saved =
+	| { readonly kind: "set"; readonly level: ThinkingLevel }
+	| { readonly kind: "perhaps"; readonly level: ThinkingLevel; readonly role: string }
+	| { readonly kind: "unknown" | "none" };
+
+/**
+ * What `list` says about a start of model `name` at the level `asked` for the role `role`.
+ *
+ * The role's own entry applies, else the model's entry among the preferred model and its fallbacks. Without a role that
+ * leads to either, the start may be for any role with that model. Then the level a person set for one of them stays when
+ * the call has it, or when they all agree: a missing judgement is better than one in place of a person's choice.
+ */
+export function savedLevel(
 	list: ModelList,
 	name: ModelName,
-	asked: ThinkingLevel | undefined,
+	{ asked, role }: { readonly asked?: ThinkingLevel | undefined; readonly role?: string | undefined },
 	rows: Rows | undefined,
-): ThinkingLevel | undefined {
-	const row = rows?.find(({ provider }) => provider === name.provider);
-	const levels = row?.models.find(({ model }) => model === name.model)?.thinkingLevels;
-	const same = (entry: ListEntry) => entry.model === name.model && namesProvider(entry, name.provider, row?.name);
-	const general = list.models.find(same);
-	const roles = Object.values(list.roles).filter(same);
-	const set = [general, ...roles].flatMap((entry) => entry?.thinking ?? []);
-	// The list's text gives a level as the model runs at it, so that is what comes back.
-	if (asked !== undefined && set.some((level) => runsAt(level, levels) === runsAt(asked, levels))) return asked;
-	if (general !== undefined) return general.thinking;
-	return new Set(set).size === 1 && set.length === roles.length ? set[0] : undefined;
+): Saved {
+	const levels = levelsOf(name, rows);
+	const applies = (entry: ListEntry) => entry.model === name.model && providerOf(entry, rows) === name.provider;
+	// The list's text gives a level as the model runs at it, so the call has it in that form.
+	const isAsked = (level: ThinkingLevel) => asked !== undefined && runsAt(level, levels) === runsAt(asked, levels);
+
+	// The judge's own entry is for no subagent.
+	const roles = Object.entries(list.roles).filter(([key]) => key !== JUDGE_ROLE);
+	const own = roles.find(([key]) => folded(key) === role)?.[1];
+	if (own !== undefined && applies(own)) return own.thinking === undefined ? { kind: "none" } : { kind: "set", level: own.thinking };
+
+	const general = list.models.find(applies);
+	const possible = own !== undefined || (role !== undefined && general !== undefined) ? [] : roles;
+	const others = possible.filter(([, entry]) => applies(entry));
+	const set = general?.thinking;
+	if (set === undefined || !isAsked(set)) {
+		for (const [key, { thinking }] of others)
+			if (thinking !== undefined && isAsked(thinking)) return { kind: "perhaps", level: thinking, role: key };
+	}
+	if (set !== undefined) return { kind: "set", level: set };
+	const agreed = others[0]?.[1].thinking;
+	if (general === undefined && agreed !== undefined && others.every(([, { thinking }]) => thinking === agreed))
+		return { kind: "set", level: agreed };
+
+	// Without the models on offer, an entry from the file may name this provider by its name.
+	const hides = ({ provider, account, model, thinking }: ListEntry) =>
+		rows === undefined && thinking !== undefined && account === undefined && model === name.model && provider !== name.provider;
+	const relevant = [...(own === undefined ? [] : [own]), ...list.models, ...possible.map(([, entry]) => entry)];
+	return { kind: relevant.some(hides) ? "unknown" : "none" };
 }
 
-/** The models that may judge, in order; none when the one a person chose is not on offer: they meant that one. */
+/**
+ * The models that may judge, in order; none when the one a person chose is not on offer: they meant that one.
+ *
+ * Without a choice, each small model is there twice when it can be: from the account the agent runs on and from the
+ * nearest other one, because an account can offer a model that only its own sessions may use.
+ */
 export function judgeModels(list: ModelList | undefined, rows: Rows, running: ModelName | undefined): readonly ModelName[] {
 	const offers = (row: Rows[number], id: string) => row.models.some(({ model }) => model === id);
 	const chosen = list !== undefined && Object.hasOwn(list.roles, JUDGE_ROLE) ? list.roles[JUDGE_ROLE] : undefined;
 	if (chosen !== undefined) {
-		const byId = rows.filter(({ provider }) => provider === chosen.provider);
-		const [row, ...others] = byId.length > 0 ? byId : rows.filter((row) => namesProvider(chosen, row.provider, row.name));
-		// Two accounts of one name are not guessed between.
-		return row !== undefined && others.length === 0 && offers(row, chosen.model)
-			? [{ provider: row.provider, model: chosen.model }]
-			: [];
+		const row = rows.find(({ provider }) => provider === providerOf(chosen, rows));
+		return row !== undefined && offers(row, chosen.model) ? [{ provider: row.provider, model: chosen.model }] : [];
 	}
 	return JUDGE_MODELS.flatMap((model) => {
-		const having = rows.filter((row) => offers(row, model));
-		// The account the agent runs on, else the nearest one: Pi Roam lists that last.
-		const row = having.find(({ provider }) => provider === running?.provider) ?? having.at(-1);
-		return row === undefined ? [] : [{ provider: row.provider, model }];
+		// Pi Roam lists the nearest one last.
+		const having = rows.filter((row) => offers(row, model)).toReversed();
+		const inUse = having.filter(({ provider }) => provider === running?.provider);
+		const others = having.filter(({ provider }) => provider !== running?.provider);
+		return [...inUse, ...others].slice(0, ACCOUNTS).map(({ provider }) => ({ provider, model }));
 	});
 }
 
-/** Whether `entry` names the provider `id`, called `name`: by its id, or by its name when it comes from a file. */
-function namesProvider(entry: ListEntry, id: string, name: string | undefined): boolean {
-	if (entry.provider === id) return true;
-	return entry.account === undefined && name !== undefined && folded(name) === folded(entry.provider);
+/**
+ * The provider that `entry` names, by the rule of the plugin with the model lists: the one with that id, else, for an
+ * entry from the file, the only one with that name. Two of one name are not guessed between: Settings says that such an
+ * entry is skipped. Without `rows` only an id can be told.
+ */
+function providerOf({ provider, account }: ListEntry, rows: Rows | undefined): string | undefined {
+	if (rows === undefined || account !== undefined || rows.some((row) => row.provider === provider)) return provider;
+	const [row, ...others] = rows.filter(({ name }) => folded(name) === folded(provider));
+	return others.length === 0 ? row?.provider : undefined;
 }
 
 const folded = (name: string) => name.trim().toLowerCase();
 
+/** The levels of model `name`; `undefined` when they are not known. */
+export function levelsOf(name: ModelName, rows: Rows | undefined): readonly ThinkingLevel[] | undefined {
+	const row = rows?.find(({ provider }) => provider === name.provider);
+	return row?.models.find(({ model }) => model === name.model)?.thinkingLevels;
+}
+
 /** The level a choice of `level` runs at among `levels`, by Pi Roam's rule: the next higher one, else the highest. */
-function runsAt(level: ThinkingLevel, levels: readonly ThinkingLevel[] | undefined): ThinkingLevel {
+export function runsAt(level: ThinkingLevel, levels: readonly ThinkingLevel[] | undefined): ThinkingLevel {
 	const asked = THINKING_LEVELS.indexOf(level);
 	return levels?.find((each) => THINKING_LEVELS.indexOf(each) >= asked) ?? levels?.at(-1) ?? level;
 }

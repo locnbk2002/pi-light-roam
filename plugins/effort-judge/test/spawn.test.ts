@@ -16,7 +16,7 @@ const LIST = { models: [{ provider: "Team", model: "m", thinking: "high" as cons
 const ARGS = { name: "one", task: "Go.", model: { provider: "p", model: "m", thinking: "low" } };
 
 /** The levels at which a start with `access` really ran: `call` as the agent made it, `new` in a call of the judge. */
-async function starts(given: JudgeAccess, stop?: AbortSignal) {
+async function starts(given: JudgeAccess, stop?: AbortSignal, kept = new Map<string, unknown>()) {
 	const ran: [by: "call" | "new", level: string][] = [];
 	const wrap = judgeExtension({ name: "test", access: given, ms: 100 }).wraps!.find((one) => one.kind === "tool" && one.tool === SPAWN);
 	assert.ok(wrap?.kind === "tool");
@@ -29,6 +29,10 @@ async function starts(given: JudgeAccess, stop?: AbortSignal) {
 	} as never);
 	const api = {
 		taskId: "1",
+		memo: async (name: string, ...rest: unknown[]) => {
+			if (rest.length > 1 && !kept.has(name)) kept.set(name, rest[0]);
+			return kept.get(name);
+		},
 		callId: "call",
 		agent: async () => ({ model: { provider: "p", modelId: "main" } }),
 		executeTool: async (_name: string, args: typeof ARGS) => {
@@ -50,9 +54,11 @@ describe("a start while Pi Roam does not answer", () => {
 	});
 
 	it("is at medium when only the models on offer are unknown", async () => {
-		const { ran, done } = await starts(access({ rows: never }));
-		await done;
-		assert.deepEqual(ran, [["new", "medium"]]);
+		for (const list of [undefined, { models: [], roles: {} }, { models: [{ provider: "p", model: "m" }], roles: {} }]) {
+			const { ran, done } = await starts(access({ list: async () => list, rows: never }));
+			await done;
+			assert.deepEqual(ran, [["new", "medium"]]);
+		}
 	});
 
 	it("does not happen once it is stopped", async () => {
@@ -61,5 +67,18 @@ describe("a start while Pi Roam does not answer", () => {
 		stop.abort(new Error("stopped"));
 		await assert.rejects(async () => done, /stopped/);
 		assert.deepEqual(ran, []);
+	});
+});
+
+describe("a start that runs again after a restart", () => {
+	it("does not begin a second time, and keeps what was decided", async () => {
+		const kept = new Map<string, unknown>();
+		const given = access({ list: async () => ({ models: [{ provider: "p", account: "P", model: "m", thinking: "low" }], roles: {} }) });
+		const first = await starts(given, undefined, kept);
+		await first.done;
+		assert.deepEqual(first.ran, [["call", "low"]]);
+		const again = await starts(access({ list: never }), undefined, kept);
+		await assert.rejects(async () => again.done, /interrupted by a restart and may have partially run/);
+		assert.deepEqual(again.ran, []);
 	});
 });

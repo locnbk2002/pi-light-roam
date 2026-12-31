@@ -25,6 +25,8 @@ export type StandIn = {
 	open(): number;
 	/** From now on the judge's models answer so. */
 	judge(answer: JudgeAnswer): void;
+	/** Requests of the agents to `model` are answered once `until` is done. */
+	hold(model: string, until: Promise<void>): void;
 	/** The next request of the agents that contains `mark` is answered with this script. */
 	script(mark: string, code: string): void;
 	/** The first request of the agents to `model` that `matches`; waits for one. */
@@ -39,6 +41,7 @@ export async function standIn(): Promise<StandIn> {
 	const judged: Sent[] = [];
 	const scripts = new Map<string, string>();
 	const waiting = new Set<() => void>();
+	const held = new Map<string, Promise<void>>();
 	let judge: JudgeAnswer = () => '{"level":"low"}';
 	let open = 0;
 	const server = createServer(async (request, response) => {
@@ -61,6 +64,7 @@ export async function standIn(): Promise<StandIn> {
 		}
 		agents.push(sent);
 		for (const look of [...waiting]) look();
+		await held.get(sent.model);
 		const mark = [...scripts.keys()].find((each) => text.includes(each));
 		const code = mark && scripts.get(mark);
 		if (mark !== undefined) scripts.delete(mark);
@@ -76,6 +80,7 @@ export async function standIn(): Promise<StandIn> {
 		judge: (answer) => {
 			judge = answer;
 		},
+		hold: (model, until) => void held.set(model, until),
 		script: (mark, code) => void scripts.set(mark, code),
 		seen: (model, matches = () => true) =>
 			new Promise((resolve, reject) => {
