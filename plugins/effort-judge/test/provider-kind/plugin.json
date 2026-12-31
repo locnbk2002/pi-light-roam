@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.effort-judge-test-provider",
+  "version": "0.0.0",
+  "title": "Stand-in provider",
+  "description": "For this plugin's own tests: a model provider with a plain sign-in that sends its requests to an address of the test.",
+  "requires": ["pi.harness", "pi.providers"]
+}
