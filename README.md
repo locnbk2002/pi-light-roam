@@ -39,7 +39,7 @@ The owner's guide is [docs/mac-install.md](docs/mac-install.md). For a new versi
 `scripts/mac-install.sh` (`KIT_TAG`, `KIT_COMMIT`, `MODELS_COMMIT`) and run the tests. They install, update, roll back and
 remove on a small system of their own, where files really belong to root, without any right on this machine. That needs
 `unshare` with user namespaces. The last two start Pi Roam with the real kit from `../pi-light-kit`, or from
-`PI_LIGHT_KIT=<checkout>`; without one they are skipped. Tested together: kit 0.14.0 and Pi Roam 1.12.0.
+`PI_LIGHT_KIT=<checkout>`; without one they are skipped. Tested together: kit 0.14.1 and Pi Roam 1.12.0.
 
 ## Link the kit's skills
 

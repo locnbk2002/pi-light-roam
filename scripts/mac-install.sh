@@ -22,8 +22,8 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 
 # What this script installs. A new version changes these lines, after it was tried on another machine.
-KIT_TAG=v0.14.0
-KIT_COMMIT=be197f15b434458764a7c18588eeea069da83115
+KIT_TAG=v0.14.1
+KIT_COMMIT=9462fa458b17c2a5a0694340707452fd52d37e74
 MODELS_COMMIT=eeaae9de5623ba0ce80ec3cd0623b4195ade73f3
 # yes: the policy also keeps prompt templates off, so that no template can pass for the owner's typed words.
 LOCK_TEMPLATES=yes

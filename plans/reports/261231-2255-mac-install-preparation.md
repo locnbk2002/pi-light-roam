@@ -98,7 +98,7 @@ The times are estimates for a person. Copying `pi-light-roam` to the Mac and run
 | Removal | 30 min or more, because archived sessions have to be emptied first |
 
 He should compare the script with the reviewed one before using `sudo`: `shasum -a 256 scripts/mac-install.sh` gives
-`6021421301b9d5ce5204e72a0fad41cb1d8a977e286f9b55c66264fa877dedc6`. This changes with every edit.
+`ddadffaa546b3f1349512e51eb72702e45f9b204a44834e6e095bd7e75145e7e`. This changes with every edit.
 
 ## Notes
 - The privacy guard twice took a text pattern in my commands for a sensitive file and blocked them. I created the test file

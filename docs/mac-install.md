@@ -91,7 +91,7 @@ such call, ask again.
 
 | Result of the call | Meaning |
 |---|---|
-| "pi-light-kit 0.14.0 checks every tool call … found every part of the gate" | Good. The version must be the one you installed |
+| "pi-light-kit 0.14.1 checks every tool call … found every part of the gate" | Good. The version must be the one you installed |
 | The same, but it names missing parts | Not safe. Stop Pi, then part 8 |
 | "command not found" | **Nothing checks this agent.** Stop Pi, then part 8 |
 | "every call is refused at the moment" | The guards work, but `waiting resume` from part 5 is still missing |
@@ -116,9 +116,9 @@ All of this is **You**, in Pi. "Global" is the gear in the sidebar.
 7. **Web search.** Ask a session on GPT-6.2 Sol: "Search the web for today's Node.js release." Then ask the same in a
    session on Claude. Both answers must name sources. On Claude, the search runs through your OpenAI account.
 
-**Good to know:** some skills have small scripts. In this version, a card asks you **every time** an agent runs one. When the
-agent names the script by its real place below `/Library`, the guards refuse it and nobody can allow it. Reading skills
-works without a card.
+8. **Skill scripts.** Ask a session: "Run `node ~/.config/pi/skills/kit/docs-seeker/scripts/detect-topic.js "How does DNS
+   work?"` with bash." It must run **without a card** and show `isTopicSpecific`. A card is not dangerous, but tell us: this
+   was tried on Linux only.
 
 ## 5. Update
 
