@@ -9,6 +9,7 @@ import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/serv
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { nameEntry, readSession } from "../cli-file.ts";
 import { TREE_MOVE } from "../contract.ts";
+import { PairStore } from "../store.ts";
 import { eventually, type World, world } from "./world.ts";
 
 let w: World;
@@ -239,6 +240,58 @@ describe("a session begun in the CLI", () => {
 		const session = await w.sessionOfCli(cli.id);
 		const parent = await w.asServer(async (ctx) => (await ctx.get(Workspace, { workspace: session })).info.value.parent);
 		assert.equal(parent, project);
+	});
+});
+
+describe("the place of a session begun in the CLI", () => {
+	const place = (session: SessionId) =>
+		w.asServer(async (ctx) => {
+			const parent = (await ctx.get(Workspace, { workspace: session })).info.value.parent!;
+			return { parent, info: (await ctx.get(Workspace, { workspace: parent })).info.value };
+		});
+
+	it("is one project for its folder, not one of a folder above that the plugin made, nor two", async () => {
+		w = await world(["-"]);
+		const above = w.cli();
+		above.user("Hi");
+		above.answer("Hello");
+		const top = await place(await w.sessionOfCli(above.id));
+		assert.deepEqual([top.info.name, top.info.present && top.info.private], ["work", true]);
+		const inner = await Promise.all(
+			[1, 2, 3].map(async () => {
+				const cli = w.cli(undefined, "inner");
+				cli.user("Hi");
+				cli.answer("Hello");
+				return place(await w.sessionOfCli(cli.id));
+			}),
+		);
+		assert.deepEqual(inner.map(({ info }) => info.name), ["inner", "inner", "inner"]);
+		assert.equal(new Set(inner.map(({ parent }) => parent)).size, 1);
+		assert.equal((await place(await w.sessionOfCli(above.id))).parent, top.parent);
+	});
+
+	it("is given once to one an earlier version left in Global, and then is the person's to change", async () => {
+		w = await world(["-"]);
+		const session = await roamSession("Flat");
+		const cli = w.cli();
+		await w.asServer(async (ctx) => {
+			const pair = { cli: cli.id, session, file: cli.file, size: 0, name: "Flat", gone: false };
+			await (await ctx.get(PairStore, {})).add(pair, ctx);
+		});
+		cli.user("Hi");
+		cli.answer("Hello");
+		const project = await eventually("its project", async () => {
+			const { parent, info } = await place(session);
+			return parent !== w.pi && info.name === "work" && parent;
+		});
+		await says(session, ["user: Hi", "assistant: Hello"]);
+		await w.asOwner(async (ctx) => {
+			await withTicks(await ctx.get(Workspace, { workspace: project }), "move")!.moveWorkspace({ workspace: session, to: w.pi }, ctx);
+		});
+		cli.user("More");
+		cli.answer("Sure");
+		await says(session, ["user: Hi", "assistant: Hello", "user: More", "assistant: Sure"]);
+		assert.equal((await place(session)).parent, w.pi);
 	});
 });
 
