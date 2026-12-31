@@ -16,14 +16,13 @@ Installed in the Pi CLI on the laptop (archpad) and the Mac mini; both load 24 k
 1. Kit pull request 15 (AgentKit beta.35 to beta.38) was made with the old names and must not be merged. After `ak login`: dry run with the new script, then a new sync, then close 15.
 2. Phase 3 (guards), below.
 
-## Phase 3: built, combined and tried; last look of the reviewer (31 December)
-Everything is on branch `feat/roam-session-approvals` of `pi-light-kit` at `a24961a` (worktree `~/code/pi-light-kit-session-approvals`): guards, approvals, "Allow in this session", web search, the lockout fix. Full test run and typecheck pass. Nothing is pushed.
+## Phase 3: built, combined and tried and accepted (31 December)
+Everything is on branch `feat/roam-session-approvals` of `pi-light-kit` at `1056aaf` (worktree `~/code/pi-light-kit-session-approvals`): guards, approvals, "Allow in this session", web search, the lockout fix. Full test run and typecheck pass. Nothing is pushed.
 
 - **Trial in the test Pi, passed:** gate self-check, refused key, web search, `touch` without a question in a session without a project, "Allow once", "Allow in this session" (two more runs without a question), "Take back" (asks again), an owner's question without the session button, "Refuse".
-- **Final GPT-6.2 Sol review:** four findings on `c5db592`; three fixed in `a24961a`, one kept on purpose (the CLI script sends Codex's own global instructions where it cannot hide them). The fixes are with the same reviewer:
-  `~/.pi/agent/sessions/--home-locbt-code-pi-light-kit-session-approvals--/2026-12-30T16-06-02-142Z_54082564-cc7cb48b-1d605f6a-4fb3.jsonl`
+- **Final GPT-6.2 Sol review:** the whole branch is ready to land. One finding was kept on purpose: the CLI script sends Codex's own global instructions where it cannot hide them, with a warning.
 - **Left for phase 5 on the Mac mini:** a search from a Claude session.
-- **Then:** ask the user about release and phase 4.
+- **Waiting for the user:** release of the kit (push, pull request, merge, version, update of both CLIs), and the start of phase 4.
 
 Worth knowing: a changed question form with the same version makes Pi Roam answer "The request type is unavailable". After the first release, raise the form's version with every change of its fields.
 

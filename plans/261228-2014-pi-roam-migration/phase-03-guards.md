@@ -1,5 +1,7 @@
 # Phase 3: Guards and approvals in Roam
 
+**Built and accepted by GPT-6.2 Sol at `1056aaf` (`feat/roam-session-approvals`), 31 December; not released.** The list below is the original plan; what was built, with its limits, is in the kit's README. Proving it on the Mac mini (root-owned policy file, gate probe) is part of phase 5.
+
 **Repository:** `pi-light-kit`. **Goal:** protection equal to today's before agents do real work in Roam, without touching how the CLI is guarded.
 
 ## Approach
