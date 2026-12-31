@@ -92,7 +92,7 @@ such call, ask again.
 
 | Result of the call | Meaning |
 |---|---|
-| "pi-light-kit 0.14.1 checks every tool call … found every part of the gate" | Good. The version must be the one you installed |
+| "pi-light-kit 0.15.0 checks every tool call … found every part of the gate" | Good. The version must be the one you installed |
 | The same, but it names missing parts | Not safe. Stop Pi, then part 8 |
 | "command not found" | **Nothing checks this agent.** Stop Pi, then part 8 |
 | "every call is refused at the moment" | The guards work, but `waiting resume` from part 5 is still missing |
