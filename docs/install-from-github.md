@@ -12,12 +12,20 @@ for a Pi with one owner. [mac-install.md](mac-install.md) describes the strict o
 
 ## Install
 
-Pi Roam runs `git` and `npm` for this, so both must be on the computer; the Mac app brings no npm. Without npm it installs
-neither, says "installing its dependencies failed", and **works without guards**.
+Pi Roam runs `git` and `npm` for this, so `git --version` and `npm --version` must each show a number in Terminal; the Mac
+app brings no npm. Without npm it installs neither, says "installing its dependencies failed", and **works without guards**.
 
-If the kit is installed the strict way, take that out first (part 7 of its guide). Pi Roam refuses a second one.
+**If the kit is installed the strict way,** take that out first: steps 1 to 4 of part 7 of [its guide](mac-install.md). Leave
+Pi stopped then, and go on here. Pi Roam refuses a second kit.
 
-List both in the Pi's own `pi.json`, while the Pi is stopped. On the Mac that is `~/.config/pi/server/default/pi.json`:
+**1. List both** in the Pi's own `pi.json`, while the Pi is stopped. On the Mac this opens the file, and makes it if it is not
+there:
+
+```sh
+F=~/.config/pi/server/default/pi.json; mkdir -p "$(dirname "$F")" && touch "$F" && open -e "$F"
+```
+
+When it is empty, this is all of it. Otherwise add what is missing, and leave everything else as it is:
 
 ```json
 {
@@ -31,14 +39,20 @@ List both in the Pi's own `pi.json`, while the Pi is stopped. On the Mac that is
 
 The two locks keep prompt templates and MCP files off; the kit counts on the first for what the owner types.
 
-**The first start needs some seconds to fetch the plugins, and until then nothing checks the agents.** So start it only when
-no agent has work left. Later starts use the copy that is there.
+**2. Start the Pi.** **The first start needs some seconds to fetch the plugins, and until then nothing checks the agents.** So
+start it only when no agent has work left. Later starts use the copy that is there. Wait until Settings, Plugins shows
+**pi-light-kit** and **Models** without an error.
 
-The kit's skills need one link, to the folder that always leads to the version that runs:
+**3. Link the kit's skills,** once, to the folder that always leads to the version that runs:
 
 ```sh
-ln -sfn "$HOME/Library/Application Support/Pi/pis/default/plugin-sources/git-pi-light-kit-y7qbkyrgklvqy/skills" ~/.config/pi/skills/kit
+mkdir -p ~/.config/pi/skills && ln -sfn "$HOME/Library/Application Support/Pi/pis/default/plugin-sources/git-pi-light-kit-y7qbkyrgklvqy/skills" ~/.config/pi/skills/kit
 ```
+
+**4. Check the guards** before you give an agent work. If you come from the strict way, run `waiting resume` first, one of its
+guide's short commands: every call is still refused. Then send an agent in a new session the message
+`Run pi-light-kit-gate-probe with bash` and open the call: the result must say that it "found every part of the gate".
+"command not found" means that **nothing checks the agents**: stop the Pi.
 
 `pi-light-roam` brings two plugins, the model list and the [CLI sync](../plugins/cli-sync/README.md). The sync starts at
 once and gives the pi CLI's sessions of the last 7 days a Pi Roam session; switch it off in Settings, Plugins, if you don't
@@ -50,11 +64,12 @@ pi install git:github.com/locnbk2002/pi-light-roam
 
 ## Update
 
-1. Let the agents finish. Settings, Plugins, "Check now", then "Update" at the plugin.
-2. Send an agent the message `Run pi-light-kit-gate-probe with bash`. It must name the new version. "command not found" means
-   that **nothing checks the agents**: stop them, and switch the plugin off and on or go back.
-
-3. For the CLI's extension: `pi update git:github.com/locnbk2002/pi-light-roam`, then `/reload` in CLIs that are open.
+1. Let the agents finish. Settings, Plugins, "Check now", then "Update to …" at the plugin. Note the version it names.
+2. Open the plugin again. That version must now stand under "Source", without an error.
+3. Send an agent the message `Run pi-light-kit-gate-probe with bash`, also when only the optional plugins were updated. It must
+   find every part of the gate. The version it names is the kit's, so it is a new one only after an update of the kit.
+   "command not found" means that **nothing checks the agents**: stop them, and switch the kit off and on or go back.
+4. For the CLI's extension: `pi update git:github.com/locnbk2002/pi-light-roam`, then `/reload` in CLIs that are open.
 
 All follow the branch `main`. To go back, or to stay at a version, name a tag in `pi.json`: `git:github.com/locnbk2002/pi-light-kit@v0.15.0`.
 
