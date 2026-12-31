@@ -1,6 +1,6 @@
 # pi-light-roam
 
-[Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) plugins for the pi-light workflow. Private.
+[Pi Roam](https://www.npmjs.com/package/@earendil-works/pi-roam) plugins for the pi-light workflow.
 
 | Path | What |
 |---|---|
