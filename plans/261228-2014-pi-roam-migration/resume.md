@@ -22,7 +22,8 @@ Everything is on branch `feat/roam-session-approvals` of `pi-light-kit` at `1056
 - **Trial in the test Pi, passed:** gate self-check, refused key, web search, `touch` without a question in a session without a project, "Allow once", "Allow in this session" (two more runs without a question), "Take back" (asks again), an owner's question without the session button, "Refuse".
 - **Final GPT-6.2 Sol review:** the whole branch is ready to land. One finding was kept on purpose: the CLI script sends Codex's own global instructions where it cannot hide them, with a warning.
 - **Left for phase 5 on the Mac mini:** a search from a Claude session.
-- **Waiting for the user:** release of the kit (push, pull request, merge, version, update of both CLIs), and the start of phase 4.
+- **Released on 31 December** as `pi-light-kit` 0.13.0 (`2738ab6`, pull request 17, tag `v0.13.0`) with the user's yes. Installed in the CLI on the laptop. **The Mac mini did not answer (no route to host): `pi update` there is still to do.** Rollback of this step alone: kit `v0.12.0`.
+- **Phase 4 started** with the user's yes on local branch `feat/roam-routing` (worktree `~/code/pi-light-kit-roam-routing`).
 
 Worth knowing: a changed question form with the same version makes Pi Roam answer "The request type is unavailable". After the first release, raise the form's version with every change of its fields.
 
