@@ -31,6 +31,9 @@ LOCK_TEMPLATES=yes
 PI_FOLDER="/Library/Application Support/Pi"
 POLICY="$PI_FOLDER/pi.json"
 BASE="$PI_FOLDER/pi-light"
+MARK=.made-by-mac-install
+LOCK="$PI_FOLDER/.pi-light-lock"
+LOCK_HELP="another run of this script is at work, or one was killed. If 'pgrep -fl mac-install' shows none: sudo rmdir '$LOCK'"
 MANAGED="/Library/Managed Preferences/com.earendil.pi.plist"
 VERSION="kit-$KIT_TAG-${KIT_COMMIT:0:8}-models-${MODELS_COMMIT:0:8}"
 HEADER="// Written by pi-light's mac-install.sh; do not edit."
@@ -67,12 +70,20 @@ confirm_maintenance() {
 	read -r answer
 	case $answer in
 	CHECKED) ;;
-	BROKEN) say "Calls that still wait stay in Pi Roam. A version with the guards checks them; without the kit nothing does." ;;
+	BROKEN) say "Work that still waits goes on by itself when Pi Roam opens. Only a version with working guards checks it." ;;
 	*) die "not confirmed; nothing was changed" ;;
 	esac
 }
 
 # --- Looking --------------------------------------------------------------------------------------------------------
+
+# macOS can also let others write through an access list, which `ls -e` shows. $1 are the options for ls, $2 is the path.
+need_no_access_list() {
+	local list
+	[ "$(uname -s)" = Darwin ] || return 0
+	list=$(ls "$1" "$2") || die "cannot read the access list of $2"
+	case $list in *' allow '*) die "an access list allows more than it should: ls $1 '$2'" ;; esac
+}
 
 # Stops unless $1 and every folder above it are real folders of root that nobody else can write.
 need_root_folder() {
@@ -81,8 +92,7 @@ need_root_folder() {
 		[ -d "$path" ] && [ ! -L "$path" ] || die "$path is not a real folder"
 		[ -n "$(find "$path" -maxdepth 0 -user 0 ! -perm -0020 ! -perm -0002)" ] ||
 			die "$path must belong to root and be writable by nobody else: $(ls -ld "$path")"
-		# macOS can also allow writing through an access list, which -e shows; other systems have no such option.
-		case $(ls -lde "$path" 2>/dev/null) in *' allow '*) die "$path has an access list that allows more: ls -lde '$path'" ;; esac
+		need_no_access_list -lde "$path"
 		[ "$path" != / ] || return 0
 		path=$(dirname "$path")
 	done
@@ -92,10 +102,33 @@ need_root_folder() {
 need_version() {
 	local folder="$BASE/$1" wrong
 	need_root_folder "$folder"
-	wrong=$(find "$folder" \( ! -user 0 -o -perm -0020 -o -perm -0002 -o -type l \) -print) || die "cannot read all of $folder"
+	wrong=$(find "$folder" \( ! -user 0 -o -perm -0020 -o -perm -0002 -o ! -type d ! -type f \) -print) || die "cannot read all of $folder"
 	[ -z "$wrong" ] || die "not root's alone, or a link: ${wrong%%$'\n'*}"
+	need_no_access_list -lReA "$folder"
 	[ -f "$folder/pi-light-kit/plugin.json" ] && [ -f "$folder/models/plugin.json" ] && [ -f "$folder/pi.json" ] ||
 		die "$folder is not complete"
+}
+
+# Stops unless everything in $BASE was made by this script; an empty folder is fine too.
+need_base() {
+	local entries
+	need_root_folder "$BASE"
+	entries=$(ls -A "$BASE") || die "cannot read $BASE"
+	[ -n "$entries" ] || return 0
+	[ -f "$BASE/$MARK" ] && ! printf '%s\n' "$entries" | grep -v -e '^kit-v' -e '^\.new-' -e "^$MARK\$" >/dev/null ||
+		die "there is something in $BASE that this script did not make. Look at it first: ls -la '$BASE'"
+}
+
+# Stops unless the skills link and the policy belong to the same version.
+need_same_version() {
+	local to
+	to=$(readlink "$LINK")
+	case $to in
+	"$BASE/$CURRENT/pi-light-kit/skills") ;;
+	"$BASE"/*) die "the policy names $CURRENT, the skills link $to. A run was interrupted: leave Pi stopped and run the same command again" ;;
+	*) [ "$CURRENT" = none ] || die "$LINK does not lead to the installed version. Without sudo, run:
+     '$NODE' '$ROAM/scripts/link-skills.mjs' --kit '$BASE/$CURRENT/pi-light-kit' --apply" ;;
+	esac
 }
 
 # Sets STATE (none, or ours with CURRENT and PREVIOUS) and stops at any policy this script did not write.
@@ -191,7 +224,8 @@ policy_text() {
 build() {
 	local new
 	mkdir -p "$BASE" || die "cannot make $BASE"
-	need_root_folder "$BASE"
+	need_base
+	: >"$BASE/$MARK" || die "cannot write in $BASE"
 	STAGE=$(mktemp -d "$BASE/.new-XXXXXX") || die "cannot make a folder in $BASE"
 	new="$STAGE/$VERSION"
 	mkdir "$new" || die "cannot make $new"
@@ -202,19 +236,20 @@ build() {
 	policy_text >"$new/pi.json" || die "cannot write to $new"
 	printf 'pi-light-kit %s %s\nlocbt.models %s\n' "$KIT_TAG" "$KIT_COMMIT" "$MODELS_COMMIT" >"$new/COMMITS" || die "cannot write to $new"
 	chown -R 0:0 "$new" && chmod -R u+rwX,go-w,a+rX "$new" || die "cannot set the rights of $new"
-	if [ -e "$BASE/$VERSION" ]; then
+	if [ -e "$BASE/$VERSION" ] || [ -L "$BASE/$VERSION" ]; then
+		need_version "$VERSION"
 		diff -r "$new" "$BASE/$VERSION" >/dev/null || die "$BASE/$VERSION is there already and differs from the commits"
 	else
+		mv "$new" "$BASE/$VERSION" || die "cannot make $BASE/$VERSION"
 		MADE="$BASE/$VERSION"
-		mv "$new" "$MADE" || die "cannot make $MADE"
+		need_version "$VERSION"
 	fi
-	need_version "$VERSION"
 }
 
 # --- Changing --------------------------------------------------------------------------------------------------------
 
-STAGE= NEXT= MADE= LINKED= LINKED_TO=
-# Runs at every end. When the policy was not changed, everything goes back to what it was.
+LOCKED= STAGE= NEXT= MADE= LINKED= LINKED_TO=
+# Runs at every end. When the policy was not changed, what this run made goes away again.
 cleanup() {
 	local code=$?
 	trap '' INT TERM HUP
@@ -225,25 +260,23 @@ cleanup() {
 	[ -z "$NEXT" ] || rm -f "$NEXT"
 	[ -z "$STAGE" ] || rm -rf "$STAGE"
 	[ -z "$MADE" ] || rm -rf "$MADE"
+	[ -z "$LOCKED" ] || rmdir "$LOCK"
 	exit "$code"
 }
 
 # Makes version $1 the one Pi Roam loads at its next start; $2 is the one to go back to.
 switch_to() {
-	local before="$STATE $CURRENT $PREVIOUS"
 	link_skills --kit "$BASE/$1/pi-light-kit" --dry-run >/dev/null || die "the skills link cannot be made"
 	NEXT=$(mktemp "$PI_FOLDER/.pi.json-XXXXXX") || die "cannot write in $PI_FOLDER"
 	{ printf '%s current=%s previous=%s\n' "$HEADER" "$1" "$2" && cat "$BASE/$1/pi.json"; } >"$NEXT" || die "cannot write the policy"
 	chmod 644 "$NEXT" || die "cannot set the rights of the policy"
-	read_policy
-	[ "$before" = "$STATE $CURRENT $PREVIOUS" ] || die "the policy changed meanwhile"
 	LINKED_TO=$(readlink "$LINK") LINKED=yes
 	link_skills --kit "$BASE/$1/pi-light-kit" --apply || die "the skills link could not be made"
 	# From here on an interruption must not undo half of it.
 	trap '' INT TERM HUP
 	mv -f "$NEXT" "$POLICY" || die "cannot replace $POLICY"
 	NEXT= MADE= LINKED=
-	say "" "Done. Pi Roam loads $1 at its next start."
+	say "" "Done. Pi Roam loads $1 at its next start." "Next: open Pi and run the probe (docs/mac-install.md)."
 }
 
 install_or_update() {
@@ -261,10 +294,9 @@ install_or_update() {
 		"  - point $LINK to the skills in it, as $OWNER" \
 		"  - write $POLICY (now: $CURRENT)"
 	[ "$1" = install ] || confirm_maintenance
-	confirm "Pi Roam's data must be backed up." yes
+	confirm "Pi must be stopped and its data backed up, as in the guide." yes
 	build
 	switch_to "$VERSION" "$CURRENT"
-	say "Next: quit Pi Roam and open it again, then run the gate probe (docs/mac-install.md)."
 }
 
 rollback() {
@@ -274,22 +306,32 @@ rollback() {
 	need_version "$PREVIOUS"
 	say "This will go back from $CURRENT to $PREVIOUS: the policy and the skills link. $CURRENT stays on the disk."
 	confirm_maintenance
+	confirm "Pi must be stopped, as in the guide." yes
 	switch_to "$PREVIOUS" none
-	say "Next: quit Pi Roam and open it again, then run the gate probe (docs/mac-install.md)."
 }
 
 remove() {
-	[ "$STATE" = ours ] || [ -d "$BASE" ] || die "nothing is installed"
-	[ -n "$NODE" ] || die "no Node found for $OWNER"
-	need_root_folder "$BASE"
-	say "This will delete" "  - $POLICY" "  - the skills link $LINK" "  - $BASE with every version in it" \
-		"Afterwards nothing checks the agents any more, and prompt templates are no longer locked."
+	local link='(no link of this script)' to
+	[ -d "$BASE" ] || die "nothing is installed"
+	need_base
+	to=$(readlink "$LINK")
+	case $to in "$BASE"/*)
+		link=$LINK
+		[ -n "$NODE" ] || die "no Node found for $OWNER"
+		;;
+	esac
+	say "This will delete" "  - $POLICY" "  - the skills link: $link" "  - $BASE with every version in it" \
+		"Afterwards nothing checks the agents any more, and prompt templates are no longer locked." \
+		"This repairs nothing: once agents have worked with the kit, use rollback, or leave Pi stopped."
 	confirm_maintenance
-	confirm "Pi Roam must be quit now, and stay so until this is done." yes
+	confirm "Pi must be stopped, as in the guide." yes
 	# The policy first: Pi Roam does not start while it names a folder that is gone.
 	if [ "$STATE" = ours ]; then rm "$POLICY" || die "cannot delete $POLICY"; fi
-	link_skills --remove || die "the policy is gone, but not the skills link. Look at $LINK, then run remove again"
-	rm -rf "$BASE" || die "cannot delete all of $BASE; run remove again"
+	# The link, only when it leads to a version of ours.
+	if [ "$link" = "$LINK" ]; then
+		link_skills --remove --kit "${to%/skills}" || die "the policy is gone, but not $LINK. Leave Pi stopped and run remove again"
+	fi
+	rm -rf "$BASE"/kit-v* "$BASE"/.new-* && rm -f "$BASE/$MARK" && rmdir "$BASE" || die "cannot delete all of $BASE; run remove again"
 	say "" "Done. Pi Roam starts without the kit."
 }
 
@@ -315,9 +357,11 @@ check() {
 		say "     installed: $CURRENT, before it: $PREVIOUS"
 		[ "$CURRENT" = none ] || look "installed version is whole" need_version "$CURRENT"
 		[ "$PREVIOUS" = none ] || look "version before it is whole" need_version "$PREVIOUS"
+		look "policy and skills link fit together" need_same_version
 	fi
 	look "kit, models plugin and Node of $OWNER" need_sources
 	say "     Node: ${NODE:-none}" "     skills link: $(readlink "$LINK" || echo none)"
+	[ ! -e "$LOCK" ] || look "no other run" die "$LOCK_HELP"
 	for leftover in "$BASE"/.new-* "$PI_FOLDER"/.pi.json-*; do
 		[ ! -e "$leftover" ] || say "     left over from an interrupted run, not used: $leftover"
 	done
@@ -339,10 +383,15 @@ main() {
 	if [ "$command" = check ]; then check; return; fi
 	[ "$(id -u)" = 0 ] || die "$command needs sudo"
 	need_root_folder "$(dirname "$PI_FOLDER")"
-	[ ! -e "$PI_FOLDER" ] || need_root_folder "$PI_FOLDER"
-	read_policy
+	[ "$command" != install ] || mkdir -p "$PI_FOLDER" || die "cannot make $PI_FOLDER"
+	[ -d "$PI_FOLDER" ] || die "nothing is installed"
+	need_root_folder "$PI_FOLDER"
 	trap cleanup EXIT
 	trap 'exit 130' INT TERM HUP
+	# One run at a time, from before the first look at the policy until everything is cleaned up.
+	mkdir "$LOCK" 2>/dev/null || die "$LOCK_HELP"
+	LOCKED=yes
+	read_policy
 	case $command in install | update) install_or_update "$command" ;; *) "$command" ;; esac
 }
 

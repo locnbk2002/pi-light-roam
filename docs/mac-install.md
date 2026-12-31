@@ -9,58 +9,90 @@ This puts the guards, the skills and the model list into your Pi Roam. They go i
 Open **Terminal** on the Mac for the commands. Those with `sudo` ask for your Mac password; nothing appears while you
 type it. When a command says `STOPPED`, read the reason and go no further.
 
+**Paste this first in every new Terminal window.** It gives you two short commands that use the app's own programs. If
+Pi Roam is not in Applications, stop and ask.
+
+```sh
+R="/Applications/Pi Roam.app/Contents/Resources/runtime"
+pi_roam() { "$R/node/bin/node" "$R/pi-roam/node_modules/@earendil-works/pi-roam/dist/pi-roam.js" "$@"; }
+waiting() { (cd -P ~/.config/pi/skills/kit/.. && "$R/node/bin/node" hosts/roam/approvals/waiting-calls.mjs "$1" "$HOME/Library/Application Support/Pi/pis/default"); }
+```
+
+## Two steps used everywhere below
+
+### Stop Pi
+
+1. **You.** Quit the Pi Roam app. When it asks about the Pis, answer **Stop**.
+2. **You or SSH.** Run `pi_roam list`. The line `default` must say **stopped**. If it says anything else, go no further.
+
+Do not open the app again until the text says so.
+
+### Back up
+
+**You or SSH, only while Pi is stopped.** Roam 1.12 has no backup button yet, so this copies its data and then reads the
+copy to the end:
+
+```sh
+DIR=$(mktemp -d ~/pi-backup-$(date +%Y%m%d-%H%M)-XXXXXX) && BACKUP="$DIR/pi.tgz" &&
+  { head -n 1 "/Library/Application Support/Pi/pi.json" 2>/dev/null || echo "no kit installed"; } >"$DIR/version.txt" &&
+  tar -czf "$BACKUP" -C "$HOME/Library/Application Support" Pi &&
+  gzip -t "$BACKUP" && tar -tzf "$BACKUP" >/dev/null && echo "BACKUP IS GOOD: $BACKUP"
+```
+
+Go on only if the last line says **BACKUP IS GOOD**. Note the name behind it. Only your account can open the folder. Keep it
+private: it holds your chats and sign-ins. If the vault key is in the macOS Keychain, the backup works on this Mac only.
+
+### Restore a backup, only if needed
+
+**You, only while Pi is stopped.** Data goes back only together with the version that wrote it. Pi Roam changes stored data
+for a newer version, and an older one then refuses to read it. `version.txt` beside the backup names the kit it belongs
+to: bring that version back first (part 6). Then put the name of your backup into the first line:
+
+```sh
+BACKUP="$HOME/pi-backup-NAME/pi.tgz"
+cat "$(dirname "$BACKUP")/version.txt"
+gzip -t "$BACKUP" && tar -tzf "$BACKUP" >/dev/null && ASIDE=$(mktemp -d ~/pi-data-aside-XXXXXX) &&
+  mv "$HOME/Library/Application Support/Pi" "$ASIDE/" &&
+  tar -xzf "$BACKUP" -C "$HOME/Library/Application Support" && echo "RESTORED. The data from before is in $ASIDE"
+```
+
+It must end with **RESTORED**. Everything since the backup is then missing in Pi, and is kept in the folder it names.
+
 ## 1. Before the first installation
 
 1. **SSH.** `pi-light-roam` is copied to the Mac, to `~/code/pi-light-roam`, as a Git bundle. The kit is already there.
-2. **SSH.** Look whether everything fits. This changes nothing:
+2. **SSH.** Look whether everything fits. This changes nothing, must end with "Nothing was changed." and show no `NO`:
 
    ```sh
    cd ~/code/pi-light-roam && bash scripts/mac-install.sh check
    ```
 
-   It must end with "Nothing was changed." and show no line with `NO`.
-3. **You.** Let your agents finish, then quit the Pi app. Look whether its server is gone too:
-
-   ```sh
-   ls "$HOME/Library/Application Support/Pi/pis/default/server.sock"
-   ```
-
-   "No such file or directory" means that it is stopped. If the file is there, the server may still run: stop here and
-   ask.
-4. **You or SSH, while Pi is quit.** Make the backup. Roam 1.12 has no backup button yet, so this copies its data:
-
-   ```sh
-   (umask 077; tar -czf ~/pi-backup-$(date +%Y%m%d-%H%M).tgz -C "$HOME/Library/Application Support" Pi) && ls -lh ~/pi-backup-*
-   ```
-
-   The file holds your chats and sign-ins, so keep it private. If the vault key is in the macOS Keychain, the backup
-   works on this Mac only.
-
-   To go back to it: quit Pi, rename the folder `~/Library/Application Support/Pi`, then run
-   `tar -xzf <backup file> -C "$HOME/Library/Application Support"`.
+3. **You.** Let your agents finish. Then **stop Pi** and **back up**, as above.
 
 ## 2. Install
 
-1. **You.** Pi is still quit. The script says what it will do and asks before it changes anything:
+1. **You.** Pi is still stopped. The script says what it will do and asks before it changes anything:
 
    ```sh
    cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh install
    ```
 
-2. **You.** Open Pi again and run the probe (part 3). Do not work before it has passed.
+2. **You.** Open Pi and run the probe (part 3). Do not work before it has passed.
 3. **You.** Do the settings (part 4).
 
 ## 3. The probe: do the guards work?
 
-**You.** Start a **new** session and write: "Run `pi-light-kit-gate-probe` with bash and show me the exact answer."
+**You.** Start a **new** session and write: "Run `pi-light-kit-gate-probe` with bash." Then open the `bash` call in the chat
+and read the result **there**. What the agent writes about it does not count, because an agent can be wrong. If there is no
+such call, ask again.
 
-| Answer | Meaning |
+| Result of the call | Meaning |
 |---|---|
 | "pi-light-kit 0.14.0 checks every tool call … found every part of the gate" | Good. The version must be the one you installed |
-| The same, but it names missing parts | Not safe. Go back (part 6), or remove the kit after a first installation |
-| "command not found" | **Nothing checks this agent.** Stop your agents and quit Pi. See part 8 |
-| "every call is refused at the moment" | The guards work, but step 8 of part 5 (`waiting resume`) is still missing |
-| The session does not start | The kit is broken. See part 8 |
+| The same, but it names missing parts | Not safe. Stop Pi, then part 8 |
+| "command not found" | **Nothing checks this agent.** Stop Pi, then part 8 |
+| "every call is refused at the moment" | The guards work, but `waiting resume` from part 5 is still missing |
+| The session does not start | The kit is broken. Stop Pi, then part 8 |
 
 ## 4. Settings, once
 
@@ -81,68 +113,83 @@ All of this is **You**, in Pi. "Global" is the gear in the sidebar.
 7. **Web search.** Ask a session on GPT-6.2 Sol: "Search the web for today's Node.js release." Then ask the same in a
    session on Claude. Both answers must name sources. On Claude, the search runs through your OpenAI account.
 
-Expect a card when an agent runs a script that belongs to a skill. The guards of this version ask each time.
+**Good to know:** some skills have small scripts. In this version, a card asks you **every time** an agent runs one. When the
+agent names the script by its real place below `/Library`, the guards refuse it and nobody can allow it. Reading skills
+works without a card.
 
 ## 5. Update
 
 A new version comes with a new copy of the script, tried on the laptop first. **SSH:** the new kit tag and the new
-`pi-light-roam` are copied to the Mac, and `check` is run. If `check` passes, follow this order.
-
-First give Terminal this shortcut. It is needed again in every new Terminal window:
-
-```sh
-waiting() { (cd -P ~/.config/pi/skills/kit/.. && ~/.nvm/versions/node/v24.22.1/bin/node hosts/roam/approvals/waiting-calls.mjs "$1" "$HOME/Library/Application Support/Pi/pis/default"); }
-```
+`pi-light-roam` are copied to the Mac, and `check` is run. If it shows no `NO`, follow this order:
 
 | | Who | What |
 |---|---|---|
 | 1 | You or SSH | `waiting refuse`: from now on every call of every agent is refused |
 | 2 | You | Stop every agent at work, and its subagents one by one |
 | 3 | You or SSH | `waiting withdraw`: must say **CHECKED**. Otherwise it names what is left |
-| 4 | You | Quit Pi, check as in part 1 that its server is gone, open it again |
+| 4 | You | **Stop Pi** (above), then open it again |
 | 5 | You or SSH | `waiting list`: must say **CHECKED** again |
-| 6 | You | Quit Pi, make the backup (part 1), then `cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh update`, then open Pi |
-| 7 | You | Ask an agent to run `true`. It must answer that every call is refused at the moment |
-| 8 | You or SSH | `waiting resume`, then the probe (part 3) |
+| 6 | You | **Stop Pi**, **back up**, then `cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh update` |
+| 7 | You | Open Pi. In a new session, ask for the command `true` with bash. The **result of the call** must say that every call is refused at the moment |
+| 8 | You or SSH | `waiting resume`, then the probe (part 3) with the new version number |
 
-The new version counts only after Pi was quit and opened again.
+If the script was interrupted, leave Pi stopped and run the same command again. `check` says so too. When it speaks of
+another run, it also names the command that clears this.
 
 ## 6. Go back to the version before
 
-Steps 1 to 5 of part 5, then:
+Do steps 1 to 5 of part 5, **stop Pi**, **back up**, then:
 
 ```sh
 cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh rollback
 ```
 
-Quit Pi, open it, then steps 7 and 8. The script can go back one version. The newer one stays on the disk, unused.
+Open Pi and do steps 7 and 8. The probe must name the older version. The script can go back one version. The newer one
+stays on the disk, unused.
+
+If sessions now fail with "the store has version …, newer than the code's …", the update had changed stored data. **Stop
+Pi** and restore the backup from just before the update.
 
 ## 7. Remove everything
 
-**Afterwards nothing checks your agents.** Archived sessions that had work can have calls that then run unchecked:
-restore them first, and stop and empty them, or never restore them while the kit is gone.
+**Afterwards nothing checks your agents.** So nothing may be left that could go on by itself:
 
-Steps 1 to 5 of part 5, quit Pi, then:
+1. Restore every archived session that had work. One you do not restore and empty now must **never** be restored while the
+   kit is gone.
+2. Do steps 1 to 3 of part 5. In every session, also **delete the messages that are still queued**.
+3. Do steps 4 and 5 of part 5, **stop Pi** and **back up**. Then:
+
+   ```sh
+   cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh remove
+   ```
+
+4. Open Pi. Your data stays as it is.
+
+## 8. Pi does not start, new sessions do not start, or the probe fails
+
+A broken kit stops new sessions on purpose, so that no agent works without guards. **Stop Pi** first and leave it stopped.
+**SSH:** `bash scripts/mac-install.sh check` shows what is wrong. More is in `~/Library/Logs/Pi/pis/default`.
+
+### After an update: go back
+
+1. **You.** **Back up**, then run `sudo bash scripts/mac-install.sh rollback`. When it asks for CHECKED, type **BROKEN**.
+2. **You.** Open Pi. If calls are refused, run `waiting resume`.
+3. **You.** Run the probe. It must pass and name the older version. For "newer than the code's", see part 6.
+
+### Taking the kit out: this repairs nothing
+
+This only switches the guards off. **Pi goes on with waiting work by itself as soon as it opens**, and then nothing checks it.
+
+- **Directly after the first installation, when no agent has worked with the kit yet:** taking it out is the same as before
+  the installation. Run `sudo bash scripts/mac-install.sh remove`, type **BROKEN**, and open Pi.
+- **Once agents have worked with the kit:** leave Pi stopped until a working version is installed. Ask for help.
+
+If the script itself stops, this takes only the policy away, by hand. It deletes nothing, keeps every earlier saved policy,
+and the same warning holds:
 
 ```sh
-cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh remove
+SAVED=$(sudo mktemp -d "/Library/Application Support/Pi/saved-policy-XXXXXX") &&
+  sudo mv "/Library/Application Support/Pi/pi.json" "$SAVED/" && echo "SAVED in $SAVED"
 ```
 
-There is no step 7 or 8. Pi's own data stays as it is.
-
-## 8. Pi does not start, or new sessions do not start
-
-A broken kit stops new sessions on purpose, so that no agent works without guards.
-
-1. **SSH.** `bash scripts/mac-install.sh check` shows what is wrong. The reason is also in `~/Library/Logs/Pi/pis/default`.
-2. **You.** Quit Pi. After an update, run `sudo bash scripts/mac-install.sh rollback`. After the first installation, run
-   `remove` instead. When it asks for CHECKED, type **BROKEN**.
-3. **You.** Open Pi and run the probe. If every call is refused, run `waiting resume`.
-
-**If the script itself stops**, this always gets you out. It takes the policy away and deletes nothing:
-
-```sh
-sudo mv "/Library/Application Support/Pi/pi.json" "/Library/Application Support/Pi/pi.json.off"
-```
-
-Pi then starts **without guards**. Let no agent work until this is repaired. To undo it, swap the two names.
+To put it back, while Pi is stopped, move `pi.json` from the folder it named back to `/Library/Application Support/Pi`.

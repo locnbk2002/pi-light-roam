@@ -26,6 +26,12 @@ ln -s /srv/bin/node home/user/.nvm/versions/node/v1/bin/node
 printf 'root:x:0:0::/root:/bin/sh\nuser:x:1000:1000::/home/user:/bin/sh\n' >etc/passwd
 printf 'root:x:0:\nuser:x:1000:\n' >etc/group
 ln -s "/Library/Application Support/Pi" etc/pi
+# Where the macOS app keeps its own Node and Pi Roam, and where Pi Roam on macOS keeps its data.
+runtime="Applications/Pi Roam.app/Contents/Resources/runtime"
+mkdir -p "$runtime/node/bin" "home/user/Library/Application Support/Pi" home/user/.local/share
+ln -s /srv/bin/node "$runtime/node/bin/node"
+ln -s /srv "$runtime/pi-roam"
+ln -s "../../Library/Application Support/Pi" home/user/.local/share/pi
 cp -r "$files/kit" home/user/.pi/agent/git/github.com/locnbk2002/pi-light-kit
 cp -r "$files/roam" home/user/pi-light-roam
 cp "$files/scene.sh" "$here/mac-probe.mjs" srv/

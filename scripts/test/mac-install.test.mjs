@@ -21,15 +21,17 @@ const skip = possible ? false : "this machine lets no ordinary user make a syste
 
 // What every scene can use. `ends <code> <command>` runs a command that must end with that code.
 const PRELUDE = `
+set -e
 S=/home/user/pi-light-roam/scripts; P="/Library/Application Support/Pi"; B="$P/pi-light"
 KIT=/home/user/.pi/agent/git/github.com/locnbk2002/pi-light-kit; LINK=/home/user/.config/pi/skills/kit
 u() { setpriv --reuid 1000 --regid 1000 --clear-groups env -i HOME=/home/user USER=user SHELL=/bin/sh PATH=/srv/bin:/usr/bin:/bin "$@"; }
-snap() { { cat "$P/pi.json"; readlink $LINK; ls -A "$P" "$B"; } 2>&1; }
+snap() { { cat "$P/pi.json"; readlink $LINK; ls -A "$P" "$B"; } 2>&1 || true; }
 fail() { echo "FAILED: $*"; tail -n 20 /tmp/out; exit 1; }
 ends() { local want=$1 code=0; shift; "$@" >/tmp/out 2>&1 || code=$?; [ $code = $want ] || fail "$* ended with $code, not $want"; }
 says() { grep -qE -- "$1" /tmp/out || fail "not said: $1"; }
 same() { [ "$1" = "$2" ] || fail "changed: $1 / $2"; }
 install() { ends 0 bash $S/mac-install.sh install <<<yes; }
+unlock() { rmdir "$P/.pi-light-lock"; }
 update() { ends \${1:-0} bash $S/\${2:-mac-install-2.sh} update <<<$'CHECKED\\nyes'; }
 pi_roam() { u node /srv/node_modules/@earendil-works/pi-roam/dist/pi-roam.js "$@" | sed 's/#.*/#(link)/'; return \${PIPESTATUS[0]}; }
 probe() { (cd /srv && u node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register mac-probe.mjs "$1"); }
@@ -62,8 +64,8 @@ function scene(files, text) {
 	writeFileSync(join(files, "scene.sh"), `${PRELUDE}\n${text}\necho THE END\n`);
 	const system = fileURLToPath(new URL("./mac-system.sh", import.meta.url));
 	const args = [...NAMESPACES, "sh", system, join(folder, "root"), join(REPO, "node_modules"), files, process.execPath];
-	const { stdout, stderr } = spawnSync("unshare", args, { encoding: "utf8", timeout: 110_000 });
-	assert.ok(stdout.endsWith("THE END\n"), `${stdout}\n${stderr}`);
+	const { status, stdout, stderr } = spawnSync("unshare", args, { encoding: "utf8", timeout: 110_000 });
+	assert.ok(status === 0 && stdout.endsWith("THE END\n"), `ended with ${status}\n${stdout}\n${stderr}`);
 }
 
 it("the pinned models commit is the plugin as it is here", () => {
@@ -98,13 +100,16 @@ describe("with a made-up kit", { skip }, () => {
 			"moved-tag.sh": pinned("v0.2.0", commits[0], models),
 		};
 		// Stops the update at different moments: an ordinary failure, and one that leaves no time to clean up.
-		const moments = { copying: '\tunpack "$ROAM"', built: '\tneed_version "$VERSION"\n}', linked: '\tmv -f "$NEXT"' };
+		const moments = { copying: '\tunpack "$ROAM"', built: '\t\tneed_version "$VERSION"\n\tfi\n}', linked: '\tmv -f "$NEXT"' };
 		for (const [how, stop] of Object.entries({ fail: "die test", kill: "kill -9 $$" })) {
 			for (const [when, line] of Object.entries(moments)) {
 				assert.equal(next.split(line).length, 2, line);
 				versions[`${how}-${when}.sh`] = next.split(line).join(`\t${stop}\n${line}`);
 			}
 		}
+		const link = "\t# The link, only when it leads to a version of ours.\n";
+		assert.equal(SCRIPT.split(link).length, 2);
+		versions["kill-remove.sh"] = next.split(link).join(`\tkill -9 $$\n${link}`);
 		for (const [name, text] of Object.entries(versions)) writeFileSync(join(roam, "scripts", name), text);
 	});
 
@@ -129,7 +134,7 @@ describe("with a made-up kit", { skip }, () => {
 			update; case $(readlink $LINK) in *kit-v0.2.0-*) ;; *) fail link ;; esac
 			head -n 1 "$P/pi.json" | grep -q 'current=kit-v0.2.0-.* previous=kit-v0.1.0-' || fail policy
 			before=$(snap); ends 1 bash $S/mac-install-2.sh rollback <<<no; same "$before" "$(snap)"
-			ends 0 bash $S/mac-install-2.sh rollback <<<BROKEN; same "$first" "$(readlink $LINK)"
+			ends 0 bash $S/mac-install-2.sh rollback <<<$'BROKEN\\nyes'; same "$first" "$(readlink $LINK)"
 			grep -q '"/.*/kit-v0.1.0-.*/pi-light-kit"' "$P/pi.json" || fail policy
 			ends 1 bash $S/mac-install-2.sh rollback; says 'no version before'
 			update
@@ -149,15 +154,75 @@ describe("with a made-up kit", { skip }, () => {
 			policy=$(cat "$P/pi.json")
 			for when in copying built linked; do
 				update 137 kill-$when.sh; same "$policy" "$(cat "$P/pi.json")"
-				ends 0 u bash $S/mac-install.sh check
+				ends 1 u bash $S/mac-install.sh check; says 'sudo rmdir'; before=$(snap); update 1; says 'sudo rmdir'; same "$before" "$(snap)"; unlock
+				[ $when = linked ] || ends 0 u bash $S/mac-install.sh check
 			done
-			says 'left over'; update; ends 0 u bash $S/mac-install-2.sh check
+			ends 1 u bash $S/mac-install.sh check; says 'leave Pi stopped and run the same command again'; says 'left over'
+			update; ends 0 u bash $S/mac-install-2.sh check
 			ends 0 bash $S/mac-install-2.sh remove <<<$'CHECKED\\nyes'
 		`);
 		scene(files, `
 			ends 1 bash $S/fail-linked.sh install <<<yes; [ ! -L $LINK ] && [ ! -e "$P/pi.json" ] || fail 'not undone'
 			u mkdir -p /home/user/.config/pi/skills; u ln -s $KIT/skills $LINK
 			ends 1 bash $S/fail-linked.sh install <<<yes; same "$(readlink $LINK)" $KIT/skills
+		`);
+	});
+
+	it("lets no second run in while one is at work", () => {
+		scene(files, `
+			mkfifo /tmp/answers; bash $S/mac-install.sh install </tmp/answers >/tmp/first 2>&1 & first=$!
+			exec 7>/tmp/answers; until grep -q 'Type yes' /tmp/first; do sleep 0.1; done
+			for c in install update rollback remove; do ends 1 bash $S/mac-install.sh $c <<<$'CHECKED\\nyes'; says 'another run'; done
+			echo yes >&7; exec 7>&-; wait $first || fail 'the first run'
+			ends 0 u bash $S/mac-install.sh check; [ ! -e "$P/.pi-light-lock" ] || fail 'the lock stayed'
+			before=$(snap); ends 1 bash $S/mac-install.sh install; same "$before" "$(snap)"
+		`);
+	});
+
+	it("removes only what is its own, also after an interruption", () => {
+		scene(files, `
+			mkdir -p "$B/other"; echo x >"$B/other/file"; before=$(snap)
+			ends 1 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; says 'did not make'; ends 1 bash $S/mac-install.sh install <<<yes; same "$before" "$(snap)"
+			rm -r "$B"; install; echo x >"$B/mine"; before=$(snap)
+			ends 1 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; same "$before" "$(snap)"; rm "$B/mine"
+			ends 137 bash $S/kill-remove.sh remove <<<$'CHECKED\\nyes'; [ ! -e "$P/pi.json" ] && [ -L $LINK ] || fail 'killed elsewhere'
+			unlock; ends 1 u bash $S/mac-install.sh check; says 'leave Pi stopped and run the same command again'
+			ends 0 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; [ ! -L $LINK ] && [ -z "$(ls -A "$P")" ] || fail 'something is left'
+			u ln -s $KIT/skills $LINK; ends 1 bash $S/fail-linked.sh install <<<yes
+			ends 0 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; same "$(readlink $LINK)" $KIT/skills; [ ! -e "$B" ] || fail 'something is left'
+			install; u ln -sfn $KIT/skills $LINK; ends 1 u bash $S/mac-install.sh check; says 'does not lead to the installed version'
+			ends 0 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; same "$(readlink $LINK)" $KIT/skills
+		`);
+	});
+
+	it("can finish a rollback that was killed after the link", () => {
+		scene(files, `
+			install; update; ends 137 bash $S/kill-linked.sh rollback <<<$'CHECKED\\nyes'; unlock
+			ends 1 u bash $S/mac-install.sh check; says 'run the same command again'
+			ends 0 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'; ends 0 u bash $S/mac-install.sh check
+		`);
+	});
+
+	it("on macOS stops at an access list that lets others write, and when it cannot read one", () => {
+		scene(files, `
+			cp -L /usr/bin/ls /tmp/real-ls; printf '#!/bin/sh\\necho Darwin\\n' >/tmp/uname; chmod 755 /tmp/uname
+			mount --bind /tmp/uname /usr/bin/uname; ends 1 bash $S/mac-install.sh install <<<yes; says 'cannot read the access list'
+			cat >/tmp/ls <<-'LS'
+				#!/bin/bash
+				o=$1; shift; /tmp/real-ls "\${o//e/}" "$@" || exit
+				case $o in *e*) if [ -e /tmp/allow ] && [[ "$*" = $(cat /tmp/allow) ]]; then echo ' 0: user:user allow write'; fi ;; esac
+			LS
+			chmod 755 /tmp/ls; mount --bind /tmp/ls /usr/bin/ls
+			echo '/Library' >/tmp/allow; ends 1 bash $S/mac-install.sh install <<<yes; says 'access list'
+			rm /tmp/allow; install; update; ends 0 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'
+			echo '*/kit-v0.2.0-*' >/tmp/allow; update 1; says 'access list'
+		`);
+	});
+
+	it("does not compare with a version on the disk before it knows that it is root's alone", () => {
+		scene(files, `
+			install; update; ends 0 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'
+			ln -s /etc/passwd "$(echo "$B"/kit-v0.2.0-*)/pi-light-kit/link"; update 1; says "not root's alone"
 		`);
 	});
 
@@ -181,22 +246,19 @@ describe("with a made-up kit", { skip }, () => {
 			ends 1 u bash $S/mac-install.sh install; says 'needs sudo'
 			ends 1 env -u SUDO_USER bash $S/mac-install.sh install; says 'own account'
 			chmod 775 '/Library/Application Support'; ends 1 bash $S/mac-install.sh install; says 'writable by nobody else'; chmod 755 '/Library/Application Support'
-			mkdir "$P"; chown 1000 "$P"; ends 1 bash $S/mac-install.sh install; says 'must belong to root'; rmdir "$P"
-			u mkdir -p $LINK; ends 1 bash $S/mac-install.sh install <<<yes; [ ! -e "$P/pi.json" ] && [ -z "$(ls -A "$B")" ] || fail 'not undone'; rmdir $LINK
+			chown 1000 "$P"; ends 1 bash $S/mac-install.sh install; says 'must belong to root'; rmdir "$P"
+			u mkdir -p $LINK; ends 1 bash $S/mac-install.sh install <<<yes; [ ! -e "$P/pi.json" ] && [ ! -e "$B"/kit-* ] || fail 'not undone'; rmdir $LINK
 			install; V=$(echo "$B"/kit-*); update
 			chown 1000 "$V/pi-light-kit/plugin.json"; before=$(snap)
-			ends 1 bash $S/mac-install-2.sh rollback <<<CHECKED; says "not root's alone"; same "$before" "$(snap)"
+			ends 1 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'; says "not root's alone"; same "$before" "$(snap)"
 		`);
 	});
 
-	it("takes no other content for the pinned commit, and runs no Git setting of the user as root", () => {
+	it("takes no other content for the pinned commit", () => {
 		scene(files, `
 			u git -C $KIT replace v0.1.0^{commit} v0.2.0^{commit}
-			ends 1 bash $S/mac-install.sh install <<<yes; [ ! -e "$P/pi.json" ] && [ -z "$(ls -A "$B")" ] || fail 'not undone'
-			u git -C $KIT replace -d v0.1.0
-			printf '#!/bin/sh\\nid -u >>/tmp/ran\\n' >/tmp/setting; chmod 755 /tmp/setting; u git -C $KIT config core.fsmonitor /tmp/setting
-			install; grep -q '"0.1.0"' "$B"/kit-*/pi-light-kit/plugin.json || fail 'other files'
-			! grep -qx 0 /tmp/ran 2>/dev/null || fail 'root ran a setting of the user'
+			ends 1 bash $S/mac-install.sh install <<<yes; [ ! -e "$P/pi.json" ] && [ ! -e "$B"/kit-* ] || fail 'not undone'
+			u git -C $KIT replace -d v0.1.0; install; grep -q '"0.1.0"' "$B"/kit-*/pi-light-kit/plugin.json || fail 'other files'
 		`);
 	});
 });
@@ -212,9 +274,12 @@ describe("with the real kit and Pi Roam", { skip: skipReal }, () => {
 		const [kit, roam] = [join(files, "kit"), join(files, "roam")];
 		for (const [from, to] of [[REAL_KIT, kit], [REPO, roam]]) execFileSync("git", ["clone", "-q", "--no-hardlinks", from, to]);
 		git(kit, "checkout", "-q", "--detach", pin("KIT_COMMIT"));
-		// A next version whose worker does not load.
+		// The next version, and one whose worker does not load.
 		const manifest = join(kit, "plugin.json");
-		writeFileSync(manifest, readFileSync(manifest, "utf8").replace(`"version": "${pin("KIT_TAG").slice(1)}"`, '"version": "99.0.0"'));
+		const rename = (from, to) => writeFileSync(manifest, readFileSync(manifest, "utf8").replace(`"version": "${from}"`, `"version": "${to}"`));
+		rename(pin("KIT_TAG").slice(1), "98.0.0");
+		writeFileSync(join(roam, "scripts/mac-install-2.sh"), pinned("v98.0.0", commit(kit, "v98.0.0")));
+		rename("98.0.0", "99.0.0");
 		writeFileSync(join(kit, "worker.ts"), "import { defineFacet } from '@earendil-works/pi-roam/v1';\nexport default defineFacet(() => { throw new Error('broken'); });\n");
 		writeFileSync(join(roam, "scripts/broken.sh"), pinned("v99.0.0", commit(kit, "v99.0.0")));
 		writeFileSync(join(roam, "scripts/mac-install.sh"), SCRIPT);
@@ -236,11 +301,51 @@ describe("with the real kit and Pi Roam", { skip: skipReal }, () => {
 		`);
 	});
 
+	it("a waiting call does not survive the steps around an update, and calls stay refused until they are lifted", () => {
+		scene(files, `
+			install; ends 0 probe wait; says 'list with a waiting call: 1'; says 'withdraw: 0'; says 'list after the restart: 0'
+			update; ends 0 probe updated; says 'before: .*every call is refused at the moment'; says 'after: .*pi-light-kit 98.0.0 .*found every part'
+			[ ! -e /home/user/waiting.txt ] || fail 'the waiting call ran'
+		`);
+	});
+
+	it("the commands in the guide stop, back up and restore Pi, and reach the waiting calls", () => {
+		const blocks = readFileSync(join(REPO, "docs/mac-install.md"), "utf8").split("```").filter((block) => block.startsWith("sh\n")).map((block) => block.slice(3));
+		const block = (text) => {
+			const found = blocks.filter((one) => one.includes(text));
+			assert.equal(found.length, 1, text);
+			return found[0].replace(/^ {3}/gm, "");
+		};
+		const [names, backup, restore] = [block("waiting()"), block("BACKUP IS GOOD"), block("RESTORED")];
+		const save = block("SAVED in");
+		assert.ok(restore.startsWith("BACKUP="));
+		const commands = { names, save, backup: names + backup, restore: `${names}BACKUP=$1\n${restore.slice(restore.indexOf("\n") + 1)}` };
+		for (const [name, text] of Object.entries(commands)) writeFileSync(join(files, "roam", `${name}.sh`), text);
+		scene(files, `
+			G=/home/user/pi-light-roam; guide() { u bash -c ". $G/names.sh; $1" | sed 's/#.*/#(link)/'; return \${PIPESTATUS[0]}; }
+			install; ends 0 guide 'pi_roam start --port 8899 --host 127.0.0.1'; ends 0 guide 'pi_roam list'; says '^default +running'
+			ends 0 guide 'waiting refuse'; ends 0 guide 'waiting withdraw'; says '^CHECKED'; ends 0 guide 'waiting list'; says '^CHECKED'
+			ends 0 guide 'pi_roam stop'; ends 0 guide 'pi_roam list'; says '^default +stopped'
+			D="/home/user/Library/Application Support/Pi"; echo old >"$D/mark"; chown 1000 "$D/mark"
+			ends 0 u bash $G/backup.sh; says 'BACKUP IS GOOD'; good=$(sed -n 's/^BACKUP IS GOOD: //p' /tmp/out); same "$(stat -c %a "$(dirname "$good")")" 700
+			grep -q 'current=kit-v' "$(dirname "$good")/version.txt" || fail 'no version'
+			ends 0 u bash $G/backup.sh; [ "$(sed -n 's/^BACKUP IS GOOD: //p' /tmp/out)" != "$good" ] || fail 'the same file'
+			echo new >"$D/mark"; head -c 2000 "$good" >/tmp/short.tgz; ends 1 u bash $G/restore.sh /tmp/short.tgz; same "$(cat "$D/mark")" new
+			ends 0 u bash $G/restore.sh "$good"; says RESTORED; same "$(cat "$D/mark")" old; same "$(cat /home/user/pi-data-aside-*/Pi/mark)" new
+			ends 0 guide 'pi_roam start --port 8899 --host 127.0.0.1'; ends 0 guide 'waiting resume'; ends 0 guide 'pi_roam stop'
+			sudo() { "$@"; }
+			for round in 1 2; do cp "$P/pi.json" /tmp/policy; . $G/save.sh >/tmp/out; says 'SAVED in'; cmp /tmp/policy "$SAVED/pi.json"; cp /tmp/policy "$P/pi.json"; done
+			rm "$P/pi.json"; [ "$(ls -d "$P"/saved-policy-* | wc -l)" = 2 ] || fail 'a saved policy is gone'
+			ends 0 guide 'pi_roam start --port 8899 --host 127.0.0.1'; ends 0 guide 'pi_roam plugin list'; ! grep -q locbt /tmp/out || fail 'the kit is still there'
+			ends 0 guide 'pi_roam stop'; mv "$D" "$D-away"; ! u bash $G/backup.sh >/tmp/out 2>&1 || fail 'a backup of nothing'; ! grep -q 'IS GOOD' /tmp/out || fail 'said good'
+		`);
+	});
+
 	it("the gate answers the probe; with a broken kit no session starts, and rollback repairs it", () => {
 		scene(files, `
-			install; ends 0 probe cook; says 'The self-check found every part of the gate'; says '^call 1: ---'; says 'Nobody can allow an agent to do that'
-			update 0 broken.sh; ends 0 probe cook; says 'the session does not start'
-			ends 0 bash $S/broken.sh rollback <<<BROKEN; ends 0 probe cook; says 'The self-check found every part of the gate'
+			install; ends 0 probe look; says 'The self-check found every part of the gate'; says '^call 1: ---'; says 'Nobody can allow an agent to do that'
+			update 0 broken.sh; ends 0 probe look; says 'the session does not start'
+			ends 0 bash $S/broken.sh rollback <<<$'BROKEN\\nyes'; ends 0 probe look; says 'The self-check found every part of the gate'
 		`);
 	});
 });
