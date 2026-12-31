@@ -232,6 +232,39 @@ describe("with a made-up kit", { skip }, () => {
 		`);
 	});
 
+	it("finds the plugins of a folder source as Pi Roam does, and stops when it cannot tell or cannot read", () => {
+		const [found, free, unclear] = [
+			[["plugins/*"], ["./plugins/mod?ls"], ["*/models"], ["plugins/*", "!plugins/other"], ["plugins/*", "!models"]],
+			[["plugins/o*"], ["plugins/*", "!plugins/models"], ["plugins/*", "!./plugins/m*"], ["*"], []],
+			[["plugins/**"], ["plugins/{models,other}"], ["plugins/*", "!plugins/[m]*"], "plugins/models", [1]],
+		].map((lists) => lists.map((plugins) => `'${JSON.stringify({ chord: { plugins } })}'`).join(" "));
+		scene(files, `
+			ends 0 bash $S/earlier.sh install <<<yes; update; before=$(snap); X=/home/user/some; u mkdir -p $C/server/default $X/plugins/models $X/plugins/other $X/plugins/.hidden
+			echo '{ "plugins": { "sources": ["/home/user/some"] } }' | u tee $C/server/default/pi.json >/dev/null; echo '{ "name": "locbt.models" }' | u tee $X/plugins/models/plugin.json $X/plugins/.hidden/plugin.json >/dev/null
+			back() { ends 1 timeout 20 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'; says "^STOPPED: .*$1"; same "$before" "$(snap)"; }
+			for one in ${found}; do echo "$one" >$X/package.json; back 'default/pi.json lists /home/user/some, which brings locbt.models'; done
+			for one in ${unclear}; do echo "$one" >$X/package.json; back '/home/user/some/package.json'; done
+			rm $X/package.json; mkfifo $X/package.json; back '/home/user/some/package.json is not a regular file'; ends 1 timeout 20 bash $S/mac-install-2.sh install; rm $X/package.json
+			mkfifo $X/plugin.json; back '/home/user/some/plugin.json is not a regular file'; rm $X/plugin.json
+			mv $C/server/default/pi.json /tmp/; mkfifo $C/server/default/pi.json; back 'default/pi.json is not a regular file'; rm $C/server/default/pi.json; mv /tmp/pi.json $C/server/default/
+			for one in ${free}; do echo "$one" >$X/package.json; ends 0 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'; update; done
+		`);
+	});
+
+	it("looks again after the questions, and then leaves nothing half done", () => {
+		scene(files, `
+			late() {
+				rm -f /tmp/answers; mkfifo /tmp/answers; bash $S/$1 $2 </tmp/answers >/tmp/out 2>&1 & run=$!
+				exec 7>/tmp/answers; until grep -q "$3" /tmp/out; do sleep 0.1; done
+				echo "{ \\"plugins\\": { \\"sources\\": [\\"git:github.com/o/$4\\"] } }" | u tee $C/server/default/pi.json >/dev/null
+				printf "$5" >&7; exec 7>&-; ! wait $run || fail "$2 did not stop"; says "STOPPED: .*lists $4"; rm $C/server/default/pi.json
+			}
+			u mkdir -p $C/server/default; late mac-install.sh install 'Type yes' pi-light-kit 'yes\\n'; [ ! -L $LINK ] && [ "$(ls -A "$P")" = pi-light ] && [ -z "$(ls "$B")" ] || fail 'something is left'
+			ends 0 bash $S/earlier.sh install <<<yes; before=$(snap); late mac-install.sh update 'Type CHECKED' pi-light-kit 'CHECKED\\nyes\\n'; same "$before" "$(snap)"
+			update; before=$(snap); late mac-install-2.sh rollback 'Type CHECKED' pi-light-roam 'CHECKED\\nyes\\n'; same "$before" "$(snap)"
+		`);
+	});
+
 	it("lets no second run in while one is at work", () => {
 		scene(files, `
 			mkfifo /tmp/answers; bash $S/mac-install.sh install </tmp/answers >/tmp/first 2>&1 & first=$!

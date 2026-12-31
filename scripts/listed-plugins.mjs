@@ -1,9 +1,9 @@
 // Says which of the plugins named in the arguments (locbt.kit, locbt.models) the Pis of this user also get from a source
 // in their own pi.json. Ends with 0 when none, 1 when some, 2 when a file cannot be read. mac-install.sh runs it as the
 // user. It only looks, and it cannot see a source that was added on Pi's Plugins page.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 const PIS = join(homedir(), ".config/pi/server");
 /** The repository each plugin comes in. A copy under another account counts too: it brings the same plugin. */
@@ -21,8 +21,11 @@ function there(read) {
 
 /** A JSON file as Pi Roam reads it: with `//` comments and commas at the end, and an empty one is `{}`. */
 function json(path) {
-	const text = there(() => readFileSync(path, "utf8"));
-	if (text === undefined || text.trim() === "") return {};
+	const found = there(() => statSync(path));
+	// Reading a pipe would wait for ever.
+	if (found && !found.isFile()) throw new Error(`${path} is not a regular file`);
+	const text = found ? readFileSync(path, "utf8") : "";
+	if (text.trim() === "") return {};
 	const blank = (part) => (part.startsWith('"') ? part : "");
 	const plain = text.replace(/^\uFEFF/, "").replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, blank);
 	try {
@@ -41,10 +44,34 @@ function repositoryIn(source) {
 	return path?.split(/[/:]/).pop().toLowerCase();
 }
 
-/** The names of the plugins in a folder source: its own, and those its package.json lists. */
+/** What a path with `*` and `?` in it matches, each within one name. */
+const matching = (path) =>
+	new RegExp(`^${path.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*").replaceAll("?", "[^/]")}$`);
+
+/** The folders below `folder` that the path `entry` names. As in Pi Roam, a pattern finds nothing hidden. */
+function foldersAt(folder, entry) {
+	const inside = (at, part) => {
+		if (!/[*?]/.test(part)) return [join(at, part)];
+		const names = (there(() => readdirSync(at)) ?? []).filter((name) => !name.startsWith(".") && name !== "node_modules");
+		return names.filter((name) => matching(part).test(name)).map((name) => join(at, name));
+	};
+	return entry.split("/").reduce((found, part) => found.flatMap((at) => inside(at, part)), [folder]);
+}
+
+/** The names of the plugins in a folder source: those its package.json lists, else its own. */
 function pluginsIn(folder) {
-	const listed = json(join(folder, "package.json"))?.chord?.plugins ?? [];
-	return [folder, ...listed.map((one) => join(folder, one))].map((one) => json(join(one, "plugin.json"))?.name);
+	const manifest = join(folder, "package.json");
+	const listed = json(manifest)?.chord?.plugins ?? ["."];
+	if (!Array.isArray(listed) || listed.some((one) => typeof one !== "string"))
+		throw new Error(`the plugins in ${manifest} are not a list of folders`);
+	const unclear = listed.find((one) => /\*\*|[[{]/.test(one));
+	if (unclear !== undefined) throw new Error(`${manifest} lists "${unclear}", and this script cannot tell which plugins these are`);
+	const left = listed.filter((one) => one.startsWith("!")).map((one) => matching(one.slice(1).replace(/^\.\//, "")));
+	return listed
+		.filter((one) => !one.startsWith("!"))
+		.flatMap((one) => foldersAt(folder, one))
+		.filter((one) => !left.some((pattern) => pattern.test(relative(folder, one) || ".")))
+		.map((one) => json(join(one, "plugin.json"))?.name);
 }
 
 const wanted = process.argv.slice(2);

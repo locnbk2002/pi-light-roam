@@ -284,6 +284,8 @@ switch_to() {
 	NEXT=$(mktemp "$PI_FOLDER/.pi.json-XXXXXX") || die "cannot write in $PI_FOLDER"
 	{ printf '%s current=%s previous=%s\n' "$HEADER" "$1" "$2" && cat "$BASE/$1/pi.json"; } >"$NEXT" || die "cannot write the policy"
 	chmod 644 "$NEXT" || die "cannot set the rights of the policy"
+	# Again: a pi.json may have changed while this waited for the answers.
+	need_no_double "$1"
 	LINKED_TO=$(readlink "$LINK") LINKED=yes
 	link_skills --kit "$BASE/$1/pi-light-kit" --apply || die "the skills link could not be made"
 	# From here on an interruption must not undo half of it.
