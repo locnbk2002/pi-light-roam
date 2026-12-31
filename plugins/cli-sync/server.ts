@@ -35,6 +35,7 @@ import {
 	makeWorkspace,
 	OneThing,
 	People,
+	RolePersons,
 	ServerRuntime,
 	serveSelections,
 	Things,
@@ -221,7 +222,7 @@ class Scanner {
 	/** Files looked at and left, by the size they had, with the time to look again (a turn under way, a failure). */
 	readonly #left = new Map<string, { readonly size: number; readonly until: number }>();
 
-	/** Sessions known to be in their place, so it isn't looked up at every scan. */
+	/** Sessions not to be placed (again) while this runs, so it isn't looked up at every scan. */
 	readonly #placed = new Set<SessionId>();
 	/** Projects are made one after the other: two sessions of a new folder share one. */
 	#grouping: Promise<unknown> = Promise.resolve();
@@ -289,7 +290,16 @@ class Scanner {
 			pair = await this.#make(session, file, store, ctx);
 		}
 		if (pair.gone || pair.file !== file) return Number.POSITIVE_INFINITY;
-		await this.#place(pair, store, ctx);
+		if (pair.cli !== pair.session && !this.#placed.has(pair.session)) {
+			this.#placed.add(pair.session);
+			try {
+				await this.#place(pair, store, ctx);
+			} catch (error) {
+				if (stopped(ctx)) throw error;
+				// It syncs where it is; the next start tries to place it again.
+				reportError(`cli-sync: ${file} could not be put into its folder's project`, error, ctx);
+			}
+		}
 		if (pair.size === size && !(names && (await renamed(pair, ctx)))) return undefined;
 		const [archived] = await (await ctx.get(Things, {})).archivedOf({ workspaces: [pair.session] }, ctx);
 		// Restored, it syncs: looked at again now and then.
@@ -330,42 +340,45 @@ class Scanner {
 		return pair;
 	}
 
-	/** Puts a session that an earlier version left in Pi itself into its folder's project, once. */
-	async #place(pair: Pair, store: Reference<typeof PairStore>, ctx: ServerCtx): Promise<void> {
-		const { session } = pair;
-		// One begun in Roam is where a person made it.
-		if (pair.cli === session || this.#placed.has(session)) return;
-		if (!(await store.isPlaced({ session }, ctx))) {
-			const things = await ctx.get(Things, {});
-			const [archived] = await things.archivedOf({ workspaces: [session] }, ctx);
-			if (archived?.archived !== false) return;
-			const pi = await things.pi({}, ctx);
-			const { parent } = (await ctx.get(Workspace, { workspace: session })).info.value;
-			const file = parent === pi ? await readSession(pair.file) : undefined;
-			const to = file === undefined ? undefined : await this.#group(file.header.cwd, store, ctx);
-			if (to !== undefined) {
+	/**
+	 * Puts a session that an earlier version left in Pi itself into its folder's project, once; not into one that someone
+	 * besides the owner has a role in: the move would let them read what was said before.
+	 */
+	async #place({ cli, session, file }: Pair, store: Reference<typeof PairStore>, ctx: ServerCtx): Promise<void> {
+		if (await store.isPlaced({ session }, ctx)) return;
+		const things = await ctx.get(Things, {});
+		const [archived] = await things.archivedOf({ workspaces: [session] }, ctx);
+		if (archived?.archived !== false) return;
+		const pi = await things.pi({}, ctx);
+		if ((await ctx.get(Workspace, { workspace: session })).info.value.parent === pi) {
+			const read = await readSession(file);
+			// Another session's file at this one's path says nothing about its folder.
+			if (read?.header.id !== cli) return;
+			const to = await this.#group(read.header.cwd, store, ctx);
+			if (to !== undefined && (await isOwnersAlone(to, pi, ctx))) {
 				const top = await ctx.get(Workspace, { workspace: pi });
 				await withTicks(top, "move")!.moveWorkspace({ workspace: session, to }, ctx);
 			}
-			await store.placed({ session }, ctx);
 		}
-		this.#placed.add(session);
+		await store.placed({ session }, ctx);
 	}
 
 	/** The project for the sessions of CLI folder `folder`, made if there is none; `undefined`: they stay in Pi itself. */
 	#group(folder: string, store: Reference<typeof PairStore>, ctx: ServerCtx): Promise<WorkspaceId | undefined> {
 		const run = async () => {
 			const things = await ctx.get(Things, {});
-			const isOpen = async (project: WorkspaceId) => {
-				const [found] = await things.archivedOf({ workspaces: [project] }, ctx);
-				return found?.archived === false;
-			};
-			const before = await store.groupOf({ folder }, ctx);
-			if (before !== null && (await isOpen(before))) return before;
 			const machine = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value as string as MachineId;
 			const own = await projectOf(folder, machine, store, ctx);
 			if (own !== undefined) return own;
-			if (await isTemporary(folder, this.#home)) return undefined;
+			for (const project of await store.groupsOf({ folder }, ctx)) {
+				const [found] = await things.archivedOf({ workspaces: [project] }, ctx);
+				if (found?.archived === false) return project;
+			}
+			const there = await access(folder).then(
+				() => true,
+				() => false,
+			);
+			if (!there || (await isTemporary(folder, this.#home))) return undefined;
 			const { person } = await (await ctx.get(People, {})).owner({}, ctx);
 			const { workspace } = await makeWorkspace(
 				things,
@@ -386,6 +399,19 @@ class Scanner {
 		this.#grouping = next.catch(() => undefined);
 		return next;
 	}
+}
+
+/** Whether no one but the machine's owner has a role in `project`, nor in a place it lies in below Pi itself. */
+async function isOwnersAlone(project: WorkspaceId, pi: WorkspaceId, ctx: ServerCtx): Promise<boolean> {
+	let top = project;
+	for (;;) {
+		const { parent } = (await ctx.get(Workspace, { workspace: top })).info.value;
+		if (parent === null || parent === undefined || parent === pi) break;
+		top = parent;
+	}
+	const { person: owner } = await (await ctx.get(People, {})).owner({}, ctx);
+	const { persons } = await ctx.get(RolePersons, { workspace: top });
+	return persons.value.every((person) => person === owner);
 }
 
 /** Whether a folder is one of the system's for temporary files, which a script's sessions run in: no project of its own. */
@@ -424,8 +450,8 @@ async function wanted(session: CliSession): Promise<boolean> {
 }
 
 /**
- * The project whose sessions start in `folder`, else the nearest one above it that a person made; `undefined`: none. One
- * the plugin made holds its own folder's sessions alone, or the home folder's would take all.
+ * The project a person made whose sessions start in `folder`, else the nearest one above it; `undefined`: none. One the
+ * plugin made holds its own folder's sessions alone, or the home folder's would take all.
  */
 async function projectOf(
 	folder: string,
@@ -450,7 +476,7 @@ async function projectOf(
 			if (location?.kind !== "folder" || location.location.machine !== machine) continue;
 			const start: string = location.location.folder;
 			if (folder !== start && !folder.startsWith(start.endsWith(sep) ? start : start + sep)) continue;
-			if (folder !== start && (await store.isGroup({ project }, ctx))) continue;
+			if (await store.isGroup({ project }, ctx)) continue;
 			if (best === undefined || start.length > best.length) best = { project, length: start.length };
 		}
 		return best?.project;

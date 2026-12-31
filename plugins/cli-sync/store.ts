@@ -1,6 +1,7 @@
 // The pairs: which CLI session is which Roam session. A row outlives the Roam session it names (`gone`), so a session
 // the user removed for good doesn't come back at the next change of its CLI file; it holds ids and a path, no content.
 import {
+	arr,
 	bool,
 	eq,
 	type FacetHost,
@@ -40,12 +41,12 @@ const Pairs = cliSyncPlugin.table("pairs", {
 	indexes: { by_session: ["session"] },
 });
 
-/** The projects the plugin made, by the CLI folder whose sessions they hold. */
+/** The projects the plugin made, archived ones too, each with the CLI folder whose sessions it holds. */
 const Groups = cliSyncPlugin.table("groups", {
 	version: 1,
-	columns: { folder: str(), project: WorkspaceId },
-	key: ["folder"],
-	indexes: { by_project: ["project"] },
+	columns: { project: WorkspaceId, folder: str() },
+	key: ["project"],
+	indexes: { by_folder: ["folder"] },
 });
 
 /** The imported sessions the plugin put into their place once: from then on they stay where people move them. */
@@ -62,8 +63,8 @@ export const PairStore = cliSyncPlugin.local("pair-store", {
 		add: method(Pair, Pair),
 		synced: method(obj({ session: SessionId, size: int({ min: 0 }), name: str() })),
 		removed: method(obj({ session: SessionId })),
-		/** The project made for `folder`, there still or not; `null`: none was. */
-		groupOf: method(obj({ folder: str() }), union([WorkspaceId, nul()])),
+		/** The projects made for `folder`, there still or not. */
+		groupsOf: method(obj({ folder: str() }), arr(WorkspaceId)),
 		grouped: method(obj({ folder: str(), project: WorkspaceId })),
 		isGroup: method(obj({ project: WorkspaceId }), bool()),
 		isPlaced: method(obj({ session: SessionId }), bool()),
@@ -105,17 +106,17 @@ export function servePairStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (pair !== undefined) tx.put(pairs, { ...pair, gone: true });
 					return null;
 				}, ctx),
-			groupOf: ({ folder }, ctx) => self.tx(async (tx) => (await tx.get(groups, { folder }))?.project ?? null, ctx),
+			groupsOf: ({ folder }, ctx) =>
+				self.tx(async (tx) => {
+					const made = await tx.page(groups, query(Groups).where((row) => eq(row.folder, folder)), 100);
+					return made.items.map(({ project }) => project);
+				}, ctx),
 			grouped: (group, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(groups, group);
 					return null;
 				}, ctx),
-			isGroup: ({ project }, ctx) =>
-				self.tx(async (tx) => {
-					const made = await tx.page(groups, query(Groups).where((row) => eq(row.project, project)), 1);
-					return made.items.length > 0;
-				}, ctx),
+			isGroup: (key, ctx) => self.tx(async (tx) => (await tx.get(groups, key)) !== undefined, ctx),
 			isPlaced: (key, ctx) => self.tx(async (tx) => (await tx.get(placed, key)) !== undefined, ctx),
 			placed: (key, ctx) =>
 				self.tx(async (tx) => {

@@ -26,8 +26,11 @@ Restart CLIs that are already open, or run `/reload` in them.
 - **Main sessions only.** The sessions of pi-light's subagents get none; what a subagent reported stands in its main
   session.
 - **Grouped by folder**, as in the CLI: a session goes into the project you have for its folder or for one above it. When
-  there is none, the plugin makes one for that folder, Private and named after it. Sessions in the system's folder for
-  temporary files stay in Global. Move a session, and it stays where you put it.
+  there is none, the plugin makes one for that folder, Private and named after it, but none for a folder in the system's
+  place for temporary files: those sessions go to Global. Move a session, and it stays where you put it.
+- **Coming from 0.1.0,** which put sessions without a project into Global: those move into their folder's project once,
+  also one you had moved to Global yourself. They stay in Global when anyone but you has a role in that project, who
+  could read them there otherwise.
 - **It is made Private**, also in a shared project, as it holds what your terminal showed, tool results included. People
   with Viewer or Editor there don't see it until you share it. **Admins of the project do**, as they do every Private
   session: don't use this in a project whose Admins may not read your CLI sessions.

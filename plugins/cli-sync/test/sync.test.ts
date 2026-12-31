@@ -1,6 +1,7 @@
 // The sync end to end: a real server and session workers with a scripted model, and the CLI's own session code.
 import assert from "node:assert/strict";
 import { appendFile, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { type FolderPath, type SessionId, sessionOf, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
@@ -46,6 +47,14 @@ const roamSession = (name: string) =>
 		const by = { kind: "person", person: w.owner.person } as const;
 		const things = await ctx.get(Things, {});
 		return sessionOf((await makeWorkspace(things, SessionWorkspace, { workspace: w.pi, name, input, by }, ctx)).workspace);
+	});
+
+/** Makes a project of the person's for `folder`. */
+const projectFor = (name: string, folder: string) =>
+	w.asServer(async (ctx) => {
+		const by = { kind: "person", person: w.owner.person } as const;
+		const input = { folder: folder as FolderPath };
+		return (await makeWorkspace(await ctx.get(Things, {}), Project, { workspace: w.pi, name, input, by }, ctx)).workspace;
 	});
 
 describe("a session begun in the CLI", () => {
@@ -228,12 +237,7 @@ describe("a session begun in the CLI", () => {
 
 	it("lands in the project of its folder", async () => {
 		w = await world(["-"]);
-		const project = await w.asServer(async (ctx) => {
-			const by = { kind: "person", person: w.owner.person } as const;
-			const input = { folder: w.work as FolderPath };
-			return (await makeWorkspace(await ctx.get(Things, {}), Project, { workspace: w.pi, name: "Work", input, by }, ctx))
-				.workspace;
-		});
+		const project = await projectFor("Work", w.work);
 		const cli = w.cli();
 		cli.user("Hi");
 		cli.answer("Hello");
@@ -270,14 +274,66 @@ describe("the place of a session begun in the CLI", () => {
 		assert.equal((await place(await w.sessionOfCli(above.id))).parent, top.parent);
 	});
 
-	it("is given once to one an earlier version left in Global, and then is the person's to change", async () => {
-		w = await world(["-"]);
+	/** A session in Global paired with `cli`, as 0.1.0 left it. */
+	const flat = async (cli: ReturnType<typeof w.cli>) => {
 		const session = await roamSession("Flat");
-		const cli = w.cli();
 		await w.asServer(async (ctx) => {
 			const pair = { cli: cli.id, session, file: cli.file, size: 0, name: "Flat", gone: false };
 			await (await ctx.get(PairStore, {})).add(pair, ctx);
 		});
+		return session;
+	};
+	const imported = async (below = "") => {
+		const cli = w.cli(undefined, below);
+		cli.user("Hi");
+		cli.answer("Hello");
+		return (await place(await w.sessionOfCli(cli.id))).parent;
+	};
+
+	it("is the person's project once there is one, and a restored one of the plugin's takes no folder below", async () => {
+		w = await world(["-"]);
+		const first = await imported();
+		const archive = (archived: boolean) =>
+			w.asOwner(async (ctx) => {
+				const top = await ctx.get(Workspace, { workspace: w.pi });
+				await withTicks(top, "move")!.archiveWorkspace({ workspace: first, archived }, ctx);
+			});
+		await archive(true);
+		assert.notEqual(await imported(), first);
+		await archive(false);
+		const inner = await imported("inner");
+		assert.equal(await w.nameOf(inner as string as SessionId), "inner");
+		const own = await projectFor("Mine", w.work);
+		assert.equal(await imported(), own);
+	});
+
+	it("doesn't move an earlier session to where someone else could read it, and syncs it all the same", async () => {
+		w = await world(["-"]);
+		const shared = await projectFor("Shared", w.work);
+		await w.guestOf(shared);
+		const cli = w.cli();
+		const session = await flat(cli);
+		cli.user("Hi");
+		cli.answer("Hello");
+		await says(session, ["user: Hi", "assistant: Hello"]);
+		assert.equal((await place(session)).parent, w.pi);
+	});
+
+	it("doesn't hold up an earlier session whose folder is gone", async () => {
+		w = await world(["-"]);
+		const cli = w.cli(undefined, "gone");
+		const session = await flat(cli);
+		await rm(join(w.work, "gone"), { recursive: true });
+		cli.user("Hi");
+		cli.answer("Hello");
+		await says(session, ["user: Hi", "assistant: Hello"]);
+		assert.equal((await place(session)).parent, w.pi);
+	});
+
+	it("is given once to one an earlier version left in Global, and then is the person's to change", async () => {
+		w = await world(["-"]);
+		const cli = w.cli();
+		const session = await flat(cli);
 		cli.user("Hi");
 		cli.answer("Hello");
 		const project = await eventually("its project", async () => {
