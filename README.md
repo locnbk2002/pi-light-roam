@@ -33,7 +33,11 @@ contract from a repository whose `node_modules` hold the running Pi Roam.
 The test Pi keeps everything in `.test-pi/` (ignored by Git) and cannot open your real home folder. To reset it, stop it
 and delete that folder.
 
-## Install on the Mac mini
+## Install from GitHub
+
+Pi Roam fetches and updates both plugins itself: [docs/install-from-github.md](docs/install-from-github.md).
+
+## Install on the Mac mini, for root alone
 
 The owner's guide is [docs/mac-install.md](docs/mac-install.md). For a new version, change the pins at the top of
 `scripts/mac-install.sh` (`KIT_TAG`, `KIT_COMMIT`, `MODELS_COMMIT`) and run the tests. They install, update, roll back and
