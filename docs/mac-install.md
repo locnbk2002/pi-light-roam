@@ -85,7 +85,8 @@ does not end so, leave Pi stopped. Your data is in the folder `Pi` inside the on
 
 ## 3. The probe: do the guards work?
 
-**You.** Start a **new** session and write: "Run `pi-light-kit-gate-probe` with bash." Then open the `bash` call in the chat
+**You.** This is a chat message in the Pi Roam app, not a Terminal command: Terminal only says "command not found". Start a
+**new** session and write: "Run `pi-light-kit-gate-probe` with bash." Then open the `bash` call in the chat
 and read the result **there**. What the agent writes about it does not count, because an agent can be wrong. If there is no
 such call, ask again.
 
