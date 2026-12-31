@@ -1,11 +1,11 @@
-// The model list's rows: each model with Pi Roam's own model picker, its place in the order and who reviews its work,
-// then the models for roles. The Settings part and the make form both draw them. A model not on offer here stays in the
+// The model list's rows: each model with Pi Roam's own model picker, its thinking level, its place in the order and who
+// reviews its work, then the models for roles. The level has a row of its own, because the picker knows no "Automatic". The Settings part and the make form both draw them. A model not on offer here stays in the
 // list with the reason it is skipped. Each change hands over the whole new list.
 
-import { IconButton, Stack } from "@earendil-works/elanor-react";
+import { Dropdown, IconButton, Stack } from "@earendil-works/elanor-react";
 import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import type { ProviderId, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
+import { type ModelChoice, THINKING_LEVELS, type ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
+import type { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import {
 	ArrowDownwardIcon,
 	ArrowUpwardIcon,
@@ -16,13 +16,15 @@ import {
 	RowList,
 	RowNote,
 	useMessages,
+	usePopup,
+	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { type ReactNode, useState } from "react";
 import { MAX_MODELS, MAX_ROLES, type ModelEntry, type ModelListValue, type RoleModels } from "./contract.ts";
 import { isRoleName, modelsProblem, moved, withoutRole } from "./list.ts";
 import { messages } from "./messages.ts";
-import { DEFAULT_THINKING, offerOf, onOffer, reviewerFor } from "./offered.ts";
+import { offerOf, onOffer, reviewerFor } from "./offered.ts";
 
 /** What the rows take: the list, and how to change it (none: read only). */
 export type ModelListRowsProps = {
@@ -53,6 +55,7 @@ export function ModelListRows({ workspace, value, onModels, onRoles, pending = f
 	return (
 		<Stack align="stretch" data-model-list aria-busy={pending} gap="small">
 			<RowNote>{t("note")}</RowNote>
+			<RowNote>{t("levelNote")}</RowNote>
 			<ErrorLine text={held.kind === "failed" ? held.error : held.kind === "unavailable" ? held.why : undefined} />
 			{models.length === 0 ? <RowNote>{t("empty")}</RowNote> : null}
 			{models.map((entry, at) => (
@@ -153,7 +156,7 @@ function Roles({
 						/>
 						{name === "" || problem !== undefined ? null : (
 							<ModelPicker
-								models={rows}
+								models={rows && withoutLevels(rows)}
 								value={null}
 								variant="rows"
 								onChange={(choice) => {
@@ -196,34 +199,30 @@ function Model({
 }) {
 	const { t } = useMessages(messages);
 	const offer = rows === undefined ? undefined : offerOf(entry, rows);
-	const shown: ModelChoice =
-		offer?.kind === "offered"
-			? { ...offer.model.choice, thinking: entry.thinking ?? DEFAULT_THINKING }
-			: // Not on offer: the picker shows the id as written. The provider's text is no id then, and matches no row.
-				{
-					provider: entry.provider as ProviderId,
-					model: entry.model as ModelChoice["model"],
-					thinking: entry.thinking ?? DEFAULT_THINKING,
-				};
+	const model = offer?.kind === "offered" ? offer.model : undefined;
+	const gone = offer !== undefined && model === undefined;
+	// Another model in the same place keeps the level a person gave that place.
+	const pick = onChange && ((choice: ModelChoice) => onChange(atLevel(entryOf(choice, rows), entry.thinking)));
 	return (
 		<section aria-label={`${heading} ${entry.model}`} data-model-list-entry={offer?.kind ?? "loading"}>
 			<RowNote end={children}>{heading}</RowNote>
 			<RowList>
-				<ModelPicker
-					models={rows}
-					value={shown}
-					variant="rows"
-					onChange={
-						onChange &&
-						((choice) =>
-							onChange(
-								// Only the level changed: the provider stays named as it was.
-								choice.provider === shown.provider && choice.model === shown.model
-									? { ...entry, thinking: choice.thinking }
-									: entryOf(choice, rows),
-							))
-					}
-				/>
+				{gone ? <ValueRow label={t("saved")} value={entry.model} /> : null}
+				{gone && pick === undefined ? null : (
+					<ModelPicker
+						models={rows && withoutLevels(rows)}
+						value={model?.choice ?? null}
+						variant="rows"
+						{...(pick === undefined ? {} : { onChange: pick })}
+					/>
+				)}
+				{offer === undefined ? null : (
+					<Level
+						shown={entry.thinking === undefined ? undefined : (model?.choice.thinking ?? entry.thinking)}
+						levels={model?.levels ?? THINKING_LEVELS}
+						onChange={onChange && ((level) => onChange(atLevel(entry, level)))}
+					/>
+				)}
 			</RowList>
 			{offer === undefined ? null : offer.kind === "offered" ? (
 				note
@@ -231,6 +230,62 @@ function Model({
 				<ErrorLine text={t(SKIPPED[offer.kind], offer.provider)} />
 			)}
 		</section>
+	);
+}
+
+/** How "Automatic" is named among the levels of the dropdown; it is stored as no level. */
+const AUTOMATIC = "automatic";
+type ShownLevel = ThinkingLevel | typeof AUTOMATIC;
+
+/** An entry's thinking level, `undefined` for "Automatic"; nothing for a model that has no levels to choose from. */
+function Level({
+	shown,
+	levels,
+	onChange,
+}: {
+	readonly shown: ThinkingLevel | undefined;
+	readonly levels: readonly ThinkingLevel[];
+	readonly onChange: ((level: ThinkingLevel | undefined) => void) | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const popup = usePopup();
+	if (levels.length < 2) return null;
+	const nameOf = (level: ShownLevel) => (level === AUTOMATIC ? t("automatic") : level);
+	const value: ShownLevel = shown ?? AUTOMATIC;
+	if (onChange === undefined) return <ValueRow label={t("thinking")} value={nameOf(value)} />;
+	return (
+		<ValueRow
+			label={t("thinking")}
+			control={
+				<Dropdown.Root
+					value={value}
+					open={popup.open}
+					onOpenChange={popup.onOpenChange}
+					onValueChange={(next) => {
+						if (next !== null && next !== value) onChange(next === AUTOMATIC ? undefined : next);
+					}}
+				>
+					<Dropdown.Trigger aria-label={t("thinking")} density="compact" variant="ghost">
+						<Dropdown.Value>{nameOf}</Dropdown.Value>
+						<Dropdown.Icon />
+					</Dropdown.Trigger>
+					<Dropdown.Portal>
+						<Dropdown.Positioner>
+							<Dropdown.Popup>
+								<Dropdown.List>
+									{([AUTOMATIC, ...levels] as const).map((level) => (
+										<Dropdown.Item key={level} value={level}>
+											<Dropdown.ItemText>{nameOf(level)}</Dropdown.ItemText>
+											<Dropdown.ItemIndicator />
+										</Dropdown.Item>
+									))}
+								</Dropdown.List>
+							</Dropdown.Popup>
+						</Dropdown.Positioner>
+					</Dropdown.Portal>
+				</Dropdown.Root>
+			}
+		/>
 	);
 }
 
@@ -248,7 +303,7 @@ function Add({
 		<section aria-label={label} data-model-list-add>
 			<RowNote>{label}</RowNote>
 			<RowList>
-				<ModelPicker models={rows} value={null} variant="rows" onChange={(choice) => onAdd(entryOf(choice, rows))} />
+				<ModelPicker models={rows && withoutLevels(rows)} value={null} variant="rows" onChange={(choice) => onAdd(entryOf(choice, rows))} />
 			</RowList>
 		</section>
 	);
@@ -291,7 +346,20 @@ function Act({
 	);
 }
 
-/** A pick as an entry: that provider and no other, with its name for when it is gone. */
-function entryOf(choice: ModelChoice, rows: readonly ProviderRows[] | undefined): ModelEntry {
-	return { ...choice, account: rows?.find(({ provider }) => provider === choice.provider)?.name || choice.provider };
+/** The rows for Pi Roam's picker, which shows a level of its own only for a model that reasons: ours has "Automatic". */
+function withoutLevels(rows: readonly ProviderRows[]): readonly ProviderRows[] {
+	return rows.map((row) => ({ ...row, models: row.models.map((model) => ({ ...model, reasoning: false })) }));
+}
+
+/** `entry` at `level`; `undefined` is "Automatic". */
+function atLevel({ thinking: _, ...entry }: ModelEntry, level: ThinkingLevel | undefined): ModelEntry {
+	return level === undefined ? entry : { ...entry, thinking: level };
+}
+
+/**
+ * A pick as an entry: that provider and no other, with its name for when it is gone. Its level is "Automatic": the
+ * picker always hands one over, also when nobody chose it.
+ */
+function entryOf({ provider, model }: ModelChoice, rows: readonly ProviderRows[] | undefined): ModelEntry {
+	return { provider, model, account: rows?.find((row) => row.provider === provider)?.name || provider };
 }

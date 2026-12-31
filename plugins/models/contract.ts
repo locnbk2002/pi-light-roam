@@ -29,8 +29,10 @@ export const MAX_ROLES = 16;
 /**
  * One model of the list. An entry picked in Settings names its provider by id and keeps the provider's name as
  * `account`, only to show it once that provider is gone. An entry from the file has no `account`: its `provider` is the
- * id of one account or its name as Settings shows it, never a provider's type. Without `thinking`, the level is
- * `DEFAULT_THINKING`.
+ * id of one account or its name as Settings shows it, never a provider's type. Without `thinking`, the level
+ * is "Automatic": set for each task, by the effort judge or else by the agent. A level that is there counts as chosen by a
+ * person, also a "medium" from before there was "Automatic", when Settings saved one with every pick: nothing tells the
+ * two apart.
  */
 export const ModelEntry = obj({
 	provider: str({ min: 1, max: 200 }),

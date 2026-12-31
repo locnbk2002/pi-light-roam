@@ -6,16 +6,17 @@ import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/provide
 import type { ModelEntry } from "./contract.ts";
 import { differentVendors, type Vendor, vendorOf } from "./vendor.ts";
 
-/** The level of an entry that names none: Pi Roam's own for a new choice. */
+/** The level that agents are shown for an automatic entry, to start from: Pi Roam's own for a new choice. */
 export const DEFAULT_THINKING: ThinkingLevel = "medium";
 
 /**
- * A model on offer: the choice to start it with, whether a person set its thinking level, its names as people read them,
- * and its vendor.
+ * A model on offer: the choice to start it with, whether a person set its thinking level, the levels it has, its names as
+ * people read them, and its vendor.
  */
 export type OfferedModel = {
 	readonly choice: ModelChoice;
 	readonly levelSet: boolean;
+	readonly levels: readonly ThinkingLevel[];
 	readonly name: string;
 	readonly account: string;
 	readonly vendor: Vendor | undefined;
@@ -83,6 +84,7 @@ function offered(row: ProviderRows, info: ModelInfo, thinking: ThinkingLevel | u
 	return {
 		choice: { provider: row.provider, model: info.model, thinking: level },
 		levelSet: thinking !== undefined,
+		levels: info.thinkingLevels,
 		name: info.name,
 		account: row.name,
 		vendor: vendorOf(info.model),

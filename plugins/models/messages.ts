@@ -9,6 +9,11 @@ export const messages = modelsPlugin.messages({
 		tickEdit: "Change the model list",
 		hiddenLine: "No model list here: agents choose models themselves.",
 		note: "Agents are told this order: the first model is preferred, the others are fallbacks. Work is reviewed by the first model known to be another vendor's. New sessions start on the model in Session defaults, and nothing switches models by itself.",
+		levelNote:
+			'With "Automatic" the thinking level is set for each task: by a small model where the plugin "Effort judge" is on, else by the agent. Any other level always counts. "medium" used to be saved with every model: if you did not choose it, set it to "Automatic".',
+		thinking: "Thinking",
+		automatic: "Automatic",
+		saved: "Saved model",
 		preferred: "1. Preferred",
 		fallback: (at: number) => `${at}. Fallback`,
 		empty: "No models yet. Agents choose for themselves.",
