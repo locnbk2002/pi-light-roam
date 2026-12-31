@@ -1,15 +1,15 @@
 // What the pane's tests do in the server's process: sessions in real repositories, and commits made beside the page.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SessionId } from "@earendil-works/pi-roam/v1";
+import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { caseServer } from "@earendil-works/pi-roam/v1/testing";
 import { inFolder, longHistory, repository } from "./repos.ts";
 import { sessionIn } from "./world.ts";
 
 const at = (name: string) => join(caseServer().home, name);
 
-async function session(name: string): Promise<SessionId> {
-	return (await sessionIn(caseServer(), at(name))).session;
+async function session(name: string, within?: WorkspaceId): Promise<SessionId> {
+	return (await sessionIn(caseServer(), at(name), null, within)).session;
 }
 
 /** A session in a repository with a merge, a tag, a remote branch, a stash and uncommitted changes. */
@@ -34,6 +34,52 @@ export async function workSession() {
 export async function longSession(count: number) {
 	longHistory(repository(at("long")), count);
 	return { session: await session("long") };
+}
+
+/** A session of workspace `within` in a repository with an uncommitted change. */
+export async function sharedSession(within: WorkspaceId) {
+	const repo = repository(at("shared"));
+	const hash = repo.commit("Words for the team", { "notes.txt": "one\n" });
+	repo.write({ "notes.txt": "two\n" });
+	return { session: await session("shared", within), hash };
+}
+
+/** Puts the history of the repository `name` where its session does not reach. */
+export async function moveHistory(name: string): Promise<void> {
+	const own = inFolder(at(name)).git("rev-parse", "--absolute-git-dir");
+	renameSync(own, at("elsewhere"));
+	writeFileSync(own, `gitdir: ${at("elsewhere")}\n`);
+}
+
+/** A session in a repository whose texts hold characters nobody can see. */
+export async function unseenSession() {
+	const repo = repository(at("un\u202Eseen/one\u200B"));
+	repository(at("un\u202Eseen/two")).commit("Two");
+	const message = "Safe \u202Etxt.exe\n\nReally\u200B safe \u{1F469}\u200D\u{1F4BB}";
+	const hash = repo.commit(message, { "a\u202Eb": "x\u2066y\ttab\n" });
+	repo.git("branch", "ma\u200Bin");
+	return { session: await session("un\u202Eseen"), hash };
+}
+
+/** A session in a repository with `count` branches side by side. */
+export async function wideSession(count: number) {
+	const repo = repository(at("wide"));
+	const base = repo.commit("Base");
+	for (let each = 1; each <= count; each++) {
+		repo.git("checkout", "--quiet", "-b", `b${each}`, base);
+		repo.commit(`On ${each}`);
+	}
+	return { session: await session("wide") };
+}
+
+/** Writes `text` into the file `path` of the repository `name`. */
+export async function writeIn(name: string, path: string, text: string): Promise<void> {
+	inFolder(at(name)).write({ [path]: text });
+}
+
+/** Runs Git in the repository `name`. */
+export async function gitIn(name: string, ...args: string[]): Promise<string> {
+	return inFolder(at(name)).git(...args);
 }
 
 /** A session in a folder with two repositories, the second one with a worktree elsewhere. */

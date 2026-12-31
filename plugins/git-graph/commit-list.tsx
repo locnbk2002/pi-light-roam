@@ -1,7 +1,8 @@
 // The rows of the graph. All have one height, so only those in sight are drawn, however long the history is, and older
 // ones are asked for as the end comes near. When rows appear above, the ones being read stay where they are.
 //
-// The list has the focus, not its rows, because a row leaves the page when it scrolls away: the arrow keys move the pick.
+// The list has the focus, not its rows, because a row leaves the page when it scrolls away: the arrow keys move a mark,
+// and Enter or Space picks the row it is at.
 
 import { useMessages, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
@@ -9,6 +10,7 @@ import {
 	type KeyboardEvent,
 	memo,
 	type Ref,
+	useCallback,
 	useEffect,
 	useId,
 	useImperativeHandle,
@@ -43,6 +45,9 @@ export function entriesOf({ rows, state, head }: Listing): Entry[] {
 export type ListHandle = {
 	/** Brings entry `key` into sight. */
 	show(key: string): void;
+	focus(): void;
+	/** Whether the details are over it. */
+	covered(): boolean;
 };
 
 /** A row's height, in pixels, on one line and on two. The style sheet says the same. */
@@ -60,6 +65,7 @@ const AHEAD = 60;
 export function CommitList({
 	entries,
 	picked,
+	start,
 	more,
 	loading,
 	onMore,
@@ -68,6 +74,8 @@ export function CommitList({
 }: {
 	readonly entries: readonly Entry[];
 	readonly picked: Picked | undefined;
+	/** The entry a comparison starts from, while the other one is chosen. */
+	readonly start: string | undefined;
 	readonly more: boolean;
 	readonly loading: boolean;
 	readonly onMore: () => void;
@@ -77,6 +85,7 @@ export function CommitList({
 	const { t } = useMessages(messages);
 	const id = useId();
 	const [narrow, setNarrow] = useState(false);
+	const [active, setActive] = useState<string>();
 	// A finger needs the higher row too, also on a phone held sideways.
 	const two = useNarrowViewport() || narrow;
 	const height = two ? HEIGHT.two : HEIGHT.one;
@@ -124,8 +133,11 @@ export function CommitList({
 				const at = reading.current?.entries.findIndex((entry) => entry.key === key) ?? -1;
 				if (element === null || at === -1) return;
 				element.scrollTop = at * reading.current!.height - element.clientHeight / 3;
+				setActive(key);
 			});
 		},
+		focus: () => scroller.current?.focus({ preventScroll: true }),
+		covered: () => scroller.current?.checkVisibility({ visibilityProperty: true }) === false,
 	}));
 
 	const from = Math.max(0, Math.floor(sight.top / height) - SPARE);
@@ -134,16 +146,26 @@ export function CommitList({
 		if (more && !loading && sight.size > 0 && to + AHEAD > entries.length) onMore();
 	}, [more, loading, sight.size, to, entries.length, onMore]);
 
-	const isPicked = (key: string) =>
-		picked?.kind === "one" ? picked.key === key : picked !== undefined && (picked.from === key || picked.to === key);
-	const current = picked?.kind === "one" ? entries.findIndex(({ key }) => key === picked.key) : -1;
+	const pick = useCallback(
+		(key: string, compare: boolean) => {
+			setActive(key);
+			onPick(key, compare);
+		},
+		[onPick],
+	);
+	const chosen = picked?.kind === "two" ? [picked.from, picked.to] : [picked?.key, start];
+	const current = active === undefined ? -1 : entries.findIndex(({ key }) => key === active);
 	const onKeyDown = (event: KeyboardEvent) => {
+		if ((event.key === "Enter" || event.key === " ") && current !== -1) {
+			event.preventDefault();
+			return onPick(entries[current]!.key, event.shiftKey);
+		}
 		const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-		const next = entries[current === -1 ? 0 : current + step];
+		const element = scroller.current!;
+		const next = entries[current === -1 ? Math.ceil(element.scrollTop / height) : current + step];
 		if (step === 0 || next === undefined) return;
 		event.preventDefault();
-		onPick(next.key, event.shiftKey);
-		const element = scroller.current!;
+		setActive(next.key);
 		const top = entries.indexOf(next) * height;
 		if (top < element.scrollTop) element.scrollTop = top;
 		else if (top + height > element.scrollTop + element.clientHeight)
@@ -165,12 +187,13 @@ export function CommitList({
 			<div className={styles.rows} style={{ height: entries.length * height }}>
 				{entries.slice(from, to).map((entry, at) => (
 					<EntryRow
+						active={entry.key === active}
 						entry={entry}
 						id={`${id}-${from + at}`}
 						key={entry.key}
 						lanes={lanes.rows[from + at]!}
-						onPick={onPick}
-						picked={isPicked(entry.key)}
+						onPick={pick}
+						picked={chosen.includes(entry.key)}
 						top={(from + at) * height}
 						width={lanes.width}
 					/>
@@ -182,6 +205,7 @@ export function CommitList({
 }
 
 const EntryRow = memo(function EntryRow({
+	active,
 	entry,
 	id,
 	lanes,
@@ -190,6 +214,8 @@ const EntryRow = memo(function EntryRow({
 	picked,
 	onPick,
 }: {
+	/** The arrow keys are at it. */
+	readonly active: boolean;
 	readonly entry: Entry;
 	readonly id: string;
 	readonly lanes: Lanes;
@@ -199,11 +225,19 @@ const EntryRow = memo(function EntryRow({
 	readonly onPick: (key: string, compare: boolean) => void;
 }) {
 	const { t } = useMessages(messages);
+	const used = 1 + Math.max(...[lanes, ...lanes.passing, ...lanes.above, ...lanes.below].map(({ lane }) => lane));
+	const crowd =
+		used > LANES_MAX ? (
+			<span className={styles.crowd} data-git-crowd="" title={t("crowded", LANES_MAX)}>
+				{t("moreLines", used - LANES_MAX)}
+			</span>
+		) : null;
 	return (
 		// biome-ignore lint/a11y/useKeyWithClickEvents: the list takes the keys for its rows.
 		<div
 			aria-selected={picked}
 			className={styles.row}
+			data-active={active || undefined}
 			data-git-row={entry.key}
 			id={id}
 			onClick={(event) => onPick(entry.key, event.shiftKey || event.ctrlKey || event.metaKey)}
@@ -214,11 +248,13 @@ const EntryRow = memo(function EntryRow({
 			<LanesDrawing kind={entry.kind === "working" ? "working" : entry.row.kind} lanes={lanes} width={width} />
 			{entry.kind === "working" ? (
 				<span className={styles.subject}>
+					{crowd}
 					{entry.changes === undefined ? t("uncommittedUnknown") : t("uncommitted", entry.changes)}
 				</span>
 			) : (
 				<>
 					<span className={styles.subject}>
+						{crowd}
 						{entry.row.kind === "stash" ? (
 							<span className={styles.label} data-git-label="stash">
 								{t("stash")}
@@ -242,7 +278,7 @@ const EntryRow = memo(function EntryRow({
 const LANE = 14;
 const TALL = 28;
 
-/** The most lanes drawn apart: further ones share the last place, so the messages keep theirs. */
+/** The most lanes drawn apart. Further ones share the last place, so the messages keep theirs; the row says so. */
 const LANES_MAX = 12;
 
 /** The colours of the lines, by their hue: neighbours far apart, all readable on light and dark. */

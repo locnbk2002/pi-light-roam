@@ -209,6 +209,22 @@
 	background: var(--semantic-color-background-fill-secondary-information);
 }
 
+.list:focus-visible .row[data-active] {
+	outline: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-information);
+	outline-offset: -2px;
+}
+
+/* The keyboard comes here when the details open; what is in them has marks of its own. */
+.details:focus {
+	outline: none;
+}
+
+.crowd {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
 .older {
 	position: sticky;
 	inset-block-end: 0;

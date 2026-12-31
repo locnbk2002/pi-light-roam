@@ -3,7 +3,7 @@
 // person goes back.
 //
 // Everything a repository says (names, messages, paths) is drawn as text, each piece isolated (`Said`), so that no
-// writing direction inside it reorders what stands beside it.
+// writing direction inside it reorders what stands beside it, and characters nobody can see have a sign (`visible`).
 
 import { Button, CopyButton, IconButton, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
@@ -20,7 +20,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { ConversationPicker, useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BranchPanel, FindPanel } from "./choose.tsx";
 import { CommitList, type Entry, entriesOf, type ListHandle } from "./commit-list.tsx";
 import { GitGraph, type Repository, WORKING } from "./contract.ts";
@@ -28,8 +28,8 @@ import { Details } from "./details.tsx";
 import styles from "./git-graph.module.css";
 import { messages } from "./messages.ts";
 import { type GraphCalls, type Repo, useAnswer } from "./repo.ts";
-import { Said } from "./said.tsx";
-import { useGraph, useTurnEnds } from "./use-graph.ts";
+import { Said, visible } from "./said.tsx";
+import { type Listing, type Reached, useGraph, useTurnEnds, useWhileShown } from "./use-graph.ts";
 
 /** The pane; the address names the conversation it looks at, or none for the view's own. */
 export function GraphPane({ session, conversation: own, route }: SidePartProps<ConversationKey | undefined>) {
@@ -84,18 +84,24 @@ function Repositories({
 	const turns = useTurnEnds(session, conversation);
 	const [refreshes, setRefreshes] = useState(0);
 	const [chosen, setChosen] = useState<string>();
-	// Asked again after each turn: an agent may have made a repository, a worktree or another branch.
-	const moment = `${turns} ${refreshes}`;
+	// Asked again after each turn: an agent may have made a repository, a worktree or another branch. Not while nobody
+	// sees the answer.
+	const moment = useWhileShown(`${turns} ${refreshes}`);
 	const answer = useAnswer("", moment, (ctx) => graph.repositories({ at: location }, ctx));
 	const refresh = () => setRefreshes((count) => count + 1);
 	if (answer.kind === "loading") return <Note>{t("loading")}</Note>;
-	if (answer.kind === "failed") return <Again onAgain={refresh}>{<ErrorLine text={answer.error} />}</Again>;
+	if (answer.kind === "failed")
+		return (
+			<Again onAgain={refresh}>
+				<ErrorLine text={answer.error} />
+			</Again>
+		);
 	const { repositories, cut } = answer.value;
 	const shown = repositories.find(({ root }) => root === chosen) ?? repositories[0];
 	if (shown === undefined)
 		return (
 			<Again onAgain={refresh}>
-				<Note>{t("noRepositories", location.folder)}</Note>
+				<Note>{t("noRepositories", visible(location.folder))}</Note>
 			</Again>
 		);
 	return (
@@ -143,7 +149,7 @@ function Again({ children, onAgain }: { readonly children: React.ReactNode; read
 function nameOf({ root, kind, branch }: Repository, worktree: string, detached: string): string {
 	const name = root.split(/[\\/]/).at(-1) || root;
 	const what = kind === "worktree" ? `${name} (${worktree})` : name;
-	return `${what} · ${branch || detached} · ${root}`;
+	return visible(`${what} · ${branch || detached} · ${root}`);
 }
 
 /** What is picked: one entry, or two to compare. */
@@ -173,40 +179,74 @@ export function RepositoryGraph({
 	const [picked, setPicked] = useState<Picked>();
 	/** The entry a comparison starts from, while the person picks the other one. */
 	const [comparing, setComparing] = useState<string>();
-	const [hidden, setHidden] = useState(false);
+	/** What became of the way to a commit, while there is something to say. */
+	const [way, setWay] = useState<"looking" | Reached>();
+	const going = useRef<AbortController>(undefined);
 	const view = useRef<HTMLDivElement>(null);
+	const details = useRef<HTMLElement>(null);
 	const list = useRef<ListHandle>(null);
 	const shows = () => document.visibilityState === "visible" && view.current?.checkVisibility() === true;
-	const { listing, error, loading, older, until } = useGraph(repo, branches, moment, shows);
+	/** Ends the way to a commit, and what is said about it. */
+	const stay = useCallback(() => {
+		going.current?.abort();
+		setWay(undefined);
+	}, []);
+	const lost = () => {
+		setPicked(undefined);
+		setComparing(undefined);
+		setPanel(undefined);
+		stay();
+		// The choice of repositories may have to go too.
+		onRefresh();
+	};
+	const { listing, error, loading, older, until } = useGraph(repo, branches, moment, shows, lost);
 	const entries = useMemo(() => (listing === undefined ? [] : entriesOf(listing)), [listing]);
 
 	const pick = useCallback(
 		(key: string, compare: boolean) => {
-			setHidden(false);
+			stay();
 			const other = comparing ?? (compare && picked?.kind === "one" ? picked.key : undefined);
 			setComparing(undefined);
 			setPicked(other === undefined || other === key ? { kind: "one", key } : inOrder(entries, other, key));
 		},
-		[comparing, picked, entries],
+		[comparing, picked, entries, stay],
 	);
+	/** Brings the row of commit `hash` into sight, reading older ones up to it. */
+	const bring = async (hash: string) => {
+		stay();
+		const way = new AbortController();
+		going.current = way;
+		if (!entries.some(({ key }) => key === hash)) setWay("looking");
+		const reached = await until(hash, way.signal);
+		if (way.signal.aborted) return;
+		setWay(reached === "there" ? undefined : reached);
+		if (reached === "there") list.current?.show(hash);
+	};
 	/** Shows commit `hash`: its details at once, and its row once it is loaded. */
-	const goTo = useCallback(
-		async (hash: string) => {
-			setHidden(false);
-			setPanel(undefined);
-			setPicked({ kind: "one", key: hash });
-			if (await until(hash)) list.current?.show(hash);
-			else setHidden(true);
-		},
-		[until],
-	);
-	const toHead = async (head: string) => {
-		setHidden(false);
+	const goTo = (hash: string) => {
+		setPanel(undefined);
+		setPicked({ kind: "one", key: hash });
+		void bring(hash);
+	};
+	const toHead = ({ state, head }: Listing) => {
 		// In a narrow pane it would cover the row.
 		setPicked(undefined);
-		if (await until(head)) list.current?.show(head);
-		else setHidden(true);
+		if (head) return void bring(state.head);
+		// The server knows already that no row here is HEAD.
+		stay();
+		setWay("missing");
 	};
+	// Where the keyboard is follows what is seen: onto the details when they cover the commits or replaced what was
+	// pressed in them, and back to the commits when they go.
+	const was = useRef(picked);
+	useLayoutEffect(() => {
+		if (was.current === picked) return;
+		was.current = picked;
+		const nowhere = document.activeElement === null || document.activeElement === document.body;
+		if (picked === undefined) {
+			if (nowhere) list.current?.focus();
+		} else if (nowhere || list.current?.covered()) details.current?.focus({ preventScroll: true });
+	}, [picked]);
 	const state = listing?.state;
 	return (
 		<div className={styles.graph} ref={view}>
@@ -237,7 +277,7 @@ export function RepositoryGraph({
 					aria-label={t("toHead")}
 					density="default"
 					disabled={state === undefined || state.head === ""}
-					onClick={() => void toHead(state!.head)}
+					onClick={() => toHead(listing!)}
 					title={t("toHead")}
 				>
 					<KeepIcon />
@@ -251,8 +291,18 @@ export function RepositoryGraph({
 					<RefreshIcon />
 				</IconButton>
 			</header>
-			{panel === "branches" ? <BranchPanel chosen={branches} mark={state?.mark ?? ""} onChoose={setBranches} repo={repo} /> : null}
-			{panel === "find" ? <FindPanel branches={branches} onGo={(hash) => void goTo(hash)} repo={repo} /> : null}
+			{panel === "branches" ? (
+				<BranchPanel
+					chosen={branches}
+					mark={state?.mark ?? ""}
+					onChoose={(chosen) => {
+						stay();
+						setBranches(chosen);
+					}}
+					repo={repo}
+				/>
+			) : null}
+			{panel === "find" ? <FindPanel branches={branches} onGo={goTo} repo={repo} /> : null}
 			{comparing === undefined ? null : (
 				<div className={styles.comparing} role="status">
 					<Text>{t("comparePick", comparing === WORKING ? t("uncommittedTitle") : comparing.slice(0, 8))}</Text>
@@ -261,8 +311,17 @@ export function RepositoryGraph({
 					</Button>
 				</div>
 			)}
-			{hidden ? <Note>{t("hidden")}</Note> : null}
-			<ErrorLine text={error} />
+			{way === "missing" ? <Note>{t("hidden")}</Note> : null}
+			{way === "far" ? <Note>{t("far")}</Note> : null}
+			{way === "looking" ? (
+				<div className={styles.comparing} role="status">
+					<Text>{t("lookingFor")}</Text>
+					<Button density="compact" hierarchy="tertiary" onClick={stay}>
+						{t("cancel")}
+					</Button>
+				</div>
+			) : null}
+			<ErrorLine text={error === undefined ? undefined : visible(error)} />
 			<div className={styles.split} data-picked={picked !== undefined || undefined}>
 				<div className={styles.commits}>
 					{listing === undefined ? (
@@ -280,6 +339,7 @@ export function RepositoryGraph({
 							onMore={older}
 							onPick={pick}
 							picked={picked}
+							start={comparing}
 						/>
 					)}
 				</div>
@@ -293,9 +353,10 @@ export function RepositoryGraph({
 							if (picked.kind === "one") setComparing(picked.key);
 							setPicked(undefined);
 						}}
-						onGo={(hash) => void goTo(hash)}
+						onGo={goTo}
 						picked={picked}
 						repo={repo}
+						section={details}
 					/>
 				)}
 			</div>
@@ -305,7 +366,7 @@ export function RepositoryGraph({
 
 function Copy({ name }: { readonly name: string }) {
 	const { t } = useMessages(messages);
-	return <CopyButton aria-label={t("copyName", name)} copiedLabel={t("copied")} value={name} />;
+	return <CopyButton aria-label={t("copyName", visible(name))} copiedLabel={t("copied")} value={name} />;
 }
 
 /**

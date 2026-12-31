@@ -8,7 +8,7 @@ import { BRANCHES_MAX, CHOSEN_MAX, FOUND_MAX, type Found } from "./contract.ts";
 import styles from "./git-graph.module.css";
 import { messages } from "./messages.ts";
 import { type Repo, useAnswer } from "./repo.ts";
-import { Labels, Said } from "./said.tsx";
+import { Labels, Said, visible } from "./said.tsx";
 
 /** The branches of `repo` to tick; none ticked shows all. `mark` changes with them. */
 export function BranchPanel({
@@ -112,7 +112,7 @@ export function FindPanel({
 					{t("findSubmit")}
 				</Button>
 			</form>
-			<ErrorLine text={action.error} />
+			<ErrorLine text={action.error === undefined ? undefined : visible(action.error)} />
 			{result?.found.length === 0 ? <Text className={styles.note}>{t("foundNone")}</Text> : null}
 			{result === undefined || result.found.length === 0 ? null : (
 				<ul className={styles.choices}>

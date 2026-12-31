@@ -6,18 +6,34 @@ import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { DESKTOP, PHONE, ROOT_CONVERSATION, type Viewport } from "@earendil-works/pi-roam/v1/testing";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor, within } from "@testing-library/dom";
-import { WORKING } from "../contract.ts";
+import { PaneShown } from "@earendil-works/pi-roam/v1/web/layout";
+import { GitGraph, WORKING } from "../contract.ts";
 import { GraphPane } from "../pane.tsx";
-import { commitIn, emptySession, folderOf, longSession, severalSession, workSession } from "./pane.node.ts";
+import {
+	commitIn,
+	emptySession,
+	folderOf,
+	gitIn,
+	longSession,
+	moveHistory,
+	severalSession,
+	sharedSession,
+	unseenSession,
+	wideSession,
+	workSession,
+	writeIn,
+} from "./pane.node.ts";
 
 const route = { value: undefined, inner: [], go: () => {}, replace: () => {} };
 
 /** The pane of `session`, as wide as the page or `width` pixels. */
-function draw(page: ComponentPage, session: SessionId, width?: number) {
+function draw(page: ComponentPage, session: SessionId, width?: number, shown = true) {
 	page.render(
-		<div data-test-frame="" style={{ display: "flex", height: "100dvh", width: width ?? "100%" }}>
-			<GraphPane conversation={ROOT_CONVERSATION} route={route} session={session} />
-		</div>,
+		<PaneShown value={shown}>
+			<div data-test-frame="" style={{ display: "flex", height: "100dvh", width: width ?? "100%" }}>
+				<GraphPane conversation={ROOT_CONVERSATION} route={route} session={session} />
+			</div>
+		</PaneShown>,
 	);
 }
 
@@ -123,13 +139,24 @@ describe("on a desktop", () => {
 		await waitFor(async () => assert.equal(await navigator.clipboard.readText(), "feature/login"));
 	});
 
-	it("moves the pick with the arrow keys", async () => {
-		const { page, merge } = await opened(workSession);
+	it("moves with the arrow keys and picks with Enter, also what to compare with", async () => {
+		const { page, merge, base } = await opened(workSession);
 		await rowsShown(6);
+		const list = page.screen.getByRole("listbox");
+		const at = () => document.getElementById(list.getAttribute("aria-activedescendant") ?? "")?.textContent ?? "";
 		await page.user.click(rowOf(merge));
+		await page.screen.findByText("Merge the login", { selector: "pre bdi" });
+		await page.user.click(page.screen.getByRole("button", { name: "Compare with…" }));
+		await waitFor(() => assert.equal(document.activeElement, list, "the keyboard is at the commits again"));
 		await page.user.keyboard("{ArrowDown}");
-		await page.screen.findByText("Change two", { selector: "pre bdi" });
-		assert.match(document.querySelector('[aria-selected="true"]')?.textContent ?? "", /Change two/);
+		assert.match(at(), /Change two/);
+		assert.equal(details(), null, "only moved");
+		await page.user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+		await page.screen.findByText("Comparison");
+		assert.match(details()?.textContent ?? "", new RegExp(`From${base.slice(0, 8)}To${merge.slice(0, 8)}`));
+		assert.equal(document.activeElement, list, "it stays there while both show");
+		await page.user.keyboard("{ArrowUp} ");
+		await page.screen.findByText(/^Add the login/, { selector: "pre bdi" });
 	});
 
 	it("loads older commits while scrolling, draws only those in sight, and goes to HEAD", async () => {
@@ -179,6 +206,123 @@ describe("on a desktop", () => {
 		assert.equal(place(), before);
 		list.scrollTop = 0;
 		await page.screen.findByText("By an agent");
+	});
+
+	it("shows another edit of an open file by itself (slow)", async () => {
+		const { page } = await opened(workSession);
+		await rowsShown(6);
+		await page.user.click(rowOf(WORKING));
+		await filesShown("src/app.ts");
+		await page.user.click(page.screen.getByRole("button", { name: /src\/app\.ts/ }));
+		await page.screen.findByText("four");
+		await writeIn("work", "src/app.ts", "one\nTWO\nthree\nfive\n");
+		await waitFor(() => assert.ok(page.screen.queryByText("five") !== null), { timeout: 8000 });
+		assert.equal(page.screen.queryByText("four"), null);
+	});
+
+	it("takes everything away when the person may not see it any more, not when Git only fails (slow)", async () => {
+		const page = await componentPage({ as: "viewer", viewport: DESKTOP });
+		const { session, hash } = await sharedSession(page.team);
+		draw(page, session);
+		await rowsShown(2);
+		await page.user.click(rowOf(hash));
+		await filesShown("notes.txt");
+		const words = "The machine can't be reached now.";
+		page.calls.refuse(GitGraph, "status", new Error(words));
+		await page.screen.findByText(/went wrong|can't be reached/i, undefined, { timeout: 8000 });
+		assert.ok(rows().length === 2 && files().length === 1, "a failure leaves them");
+		await moveHistory("shared");
+		await page.screen.findByText(/outside this place's folders/, undefined, { timeout: 12_000 });
+		await waitFor(() => assert.deepEqual([rows().length, details()], [0, null]));
+		assert.doesNotMatch(document.querySelector("[data-git-graph]")?.textContent ?? "", /Words for the team|notes/);
+	});
+
+	it("goes to HEAD without a search when the branches shown do not have it", async () => {
+		const { page } = await opened(() => longSession(1500));
+		await page.screen.findByText("Commit 1500");
+		await gitIn("long", "branch", "old", "HEAD~600");
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await page.user.click(page.screen.getByRole("button", { name: "All branches" }));
+		await page.user.click(await page.screen.findByRole("checkbox", { name: "old" }));
+		await page.screen.findByText("Commit 900");
+		await page.loaded();
+		const asked = () => page.calls.log.filter(({ method }) => method === "log").length;
+		const before = asked();
+		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await page.screen.findByText("That commit is not in the history of the shown branches.");
+		await page.loaded();
+		assert.equal(asked(), before);
+	});
+
+	it("stops on the way to a commit far down when asked", async () => {
+		const { page } = await opened(() => longSession(3500));
+		await page.screen.findByText("Commit 3500");
+		await gitIn("long", "checkout", "--quiet", "--detach", "HEAD~3400");
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() => assert.match(document.querySelector("header")?.textContent ?? "", /detached HEAD/));
+		await page.loaded();
+		const call = page.calls.hold(GitGraph, "log");
+		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await call.made;
+		await page.screen.findByText("Reading older commits up to that one…");
+		await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+		const asked = () => page.calls.log.filter(({ method }) => method === "log").length;
+		const before = asked();
+		call.release();
+		await page.loaded();
+		assert.equal(asked(), before, "no page after the one under way");
+		assert.equal(page.screen.queryByText("Reading older commits up to that one…"), null);
+		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await page.screen.findByText("Commit 100");
+	});
+
+	it("reads only so far for a commit far down, and on from there when asked again (slow)", async () => {
+		const { page } = await opened(() => longSession(21_500));
+		await page.screen.findByText("Commit 21500");
+		await gitIn("long", "checkout", "--quiet", "--detach", "HEAD~21400");
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() => assert.match(document.querySelector("header")?.textContent ?? "", /detached HEAD/));
+		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await page.screen.findByText(/^That commit is further down\./, undefined, { timeout: 60_000 });
+		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await page.screen.findByText("Commit 100", undefined, { timeout: 20_000 });
+	});
+
+	it("shows characters nobody can see by a sign, and copies them as they are", async () => {
+		const { page, hash } = await opened(unseenSession);
+		await page.screen.findByText("Safe ⟨U+202E⟩txt.exe");
+		const choice = page.screen.getByRole<HTMLSelectElement>("combobox", { name: "Repository" });
+		assert.match(choice.options[0]!.text, /^one⟨U\+200B⟩ · main · .*un⟨U\+202E⟩seen/);
+		await page.user.click(rowOf(hash));
+		await page.screen.findByText(/Really⟨U\+200B⟩ safe \u{1F469}\u200D\u{1F4BB}$/u);
+		await page.user.click(await page.screen.findByRole("button", { name: /a⟨U\+202E⟩b/ }));
+		await page.screen.findByText("x⟨U+2066⟩y\ttab", { normalizer: (text) => text });
+		assert.doesNotMatch(document.querySelector("[data-git-graph]")?.textContent ?? "", /[\u200B\u202E\u2066]/);
+		await page.user.click(page.screen.getByRole("button", { name: "Copy ma⟨U+200B⟩in" }));
+		await waitFor(async () => assert.equal(await navigator.clipboard.readText(), "ma\u200Bin"));
+	});
+
+	it("says in a row that it has more lines than are drawn apart", async () => {
+		const { page } = await opened(() => wideSession(15));
+		await rowsShown(16);
+		const crowd = () => rows().map((row) => row.querySelector("[data-git-crowd]")?.textContent ?? "");
+		// Each branch above adds a line; the last ones and the commit they share have all 15.
+		assert.deepEqual(crowd(), [...Array(12).fill(""), "+1", "+2", "+3", "+3"]);
+		assert.equal(page.errors.length, 0);
+	});
+
+	it("looks for repositories only while the pane shows", async () => {
+		const { page, session } = await opened(severalSession);
+		await page.screen.findByText("In one");
+		const asked = () => page.calls.log.filter(({ method }) => method === "repositories").length;
+		await page.loaded();
+		const before = asked();
+		draw(page, session, undefined, false);
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await page.loaded();
+		assert.equal(asked(), before, "not while it is hidden");
+		draw(page, session);
+		await waitFor(() => assert.equal(asked(), before + 1));
 	});
 
 	it("offers each repository and worktree", async () => {
@@ -231,10 +375,17 @@ for (const { where, viewport, width } of NARROW)
 			await page.user.click(rowOf(side));
 			await filesShown("login.ts");
 			assert.ok(!seen(rowOf(side)), "covered");
+			// The message above pushes the files down when it comes.
+			await page.loaded();
 			await page.user.click(within(details()!).getByRole("button", { name: /login\.ts/ }));
 			await waitFor(() => assert.ok(document.querySelector('[data-line="added"]') !== null));
 			await page.user.click(page.screen.getByRole("button", { name: "Back to the graph" }));
 			await waitFor(() => assert.ok(seen(rowOf(side))));
+			const list = page.screen.getByRole("listbox");
+			await waitFor(() => assert.equal(document.activeElement, list, "the keyboard is back at the commits"));
+			await page.user.keyboard("{Enter}");
+			await filesShown("login.ts");
+			assert.equal(document.activeElement, details(), "and at what covers them");
 		});
 
 		it("compares by two taps", async () => {

@@ -5,11 +5,18 @@
 // Its calls run one after another, so an older answer never lands over a newer one. All rows shown belong to one state
 // of the branches: when they moved, the rows are read again, as many as before, and only then replaced.
 
-import { BACKGROUND_CONTEXT, type Context, type SessionId, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	type Context,
+	isChordError,
+	type SessionId,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { useErrorText } from "@earendil-works/pi-roam/v1/web";
+import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PAGE_MAX, type Row, type State } from "./contract.ts";
 import type { Repo } from "./repo.ts";
 
@@ -22,6 +29,9 @@ const PAUSE_MS = 5000;
 /** Looking takes at most this part of the time, so a slow repository is asked less often. */
 const SHARE = 10;
 
+/** The most rows read to reach one commit; asked again, the search goes on from there. */
+const REACH_MAX = 20_000;
+
 /** The rows of one state of the branches. `next`: where older ones start, if there are any. */
 export type Listing = {
 	readonly state: State;
@@ -33,25 +43,29 @@ export type Listing = {
 
 export type Graph = {
 	readonly listing: Listing | undefined;
-	/** Why the last look failed; the rows before stay. */
+	/** Why the last look failed; the rows before stay, unless the person may not see them any more. */
 	readonly error: string | undefined;
 	/** Whether older rows are being read. */
 	readonly loading: boolean;
 	/** Reads the next older rows. */
 	older(): void;
-	/** Reads older rows until commit `hash` is among them; answers whether it is. */
-	until(hash: string): Promise<boolean>;
+	/** Reads older rows until commit `hash` is among them, `signal` stops it, or it is too far down. */
+	until(hash: string, signal: AbortSignal): Promise<Reached>;
 };
+
+/** What became of the way to a commit. `missing`: it is not in the history shown. */
+export type Reached = "there" | "missing" | "far" | "stopped";
 
 /**
  * The history of `repo` in `branches` (all without). `shows` says whether a person can see it now. At each change of
- * `moment` it looks at once.
+ * `moment` it looks at once. `onLost` is called when the person may not see the repository any more.
  */
 export function useGraph(
 	repo: Repo,
 	branches: readonly string[] | undefined,
 	moment: string,
 	shows: () => boolean,
+	onLost: () => void,
 ): Graph {
 	const errorText = useErrorText();
 	const [listing, setListing] = useState<Listing>();
@@ -59,6 +73,7 @@ export function useGraph(
 	const [loading, setLoading] = useState(false);
 	const tell = useEffectEvent((failure: unknown) => setError(errorText(failure)));
 	const visible = useEffectEvent(shows);
+	const lost = useEffectEvent(onLost);
 	const reader = useRef<Reader>(undefined);
 
 	useEffect(() => {
@@ -66,7 +81,9 @@ export function useGraph(
 		const own = new Reader(repo, branches, withAbortSignal(stop.signal, BACKGROUND_CONTEXT), {
 			shown: setListing,
 			failed: (failure) => {
-				if (!stop.signal.aborted) tell(failure);
+				if (stop.signal.aborted) return;
+				tell(failure);
+				if (isChordError(failure, "forbidden")) lost();
 			},
 			worked: () => {
 				if (!stop.signal.aborted) setError(undefined);
@@ -103,7 +120,7 @@ export function useGraph(
 			error,
 			loading,
 			older: () => void reader.current?.older(),
-			until: async (hash) => (await reader.current?.until(hash)) ?? false,
+			until: async (hash, signal) => (await reader.current?.until(hash, signal)) ?? "stopped",
 		}),
 		[listing, error, loading],
 	);
@@ -111,7 +128,7 @@ export function useGraph(
 
 /** Where a reader tells what it read. */
 type Told = {
-	shown(listing: Listing): void;
+	shown(listing: Listing | undefined): void;
 	failed(failure: unknown): void;
 	worked(): void;
 	loading(is: boolean): void;
@@ -158,12 +175,18 @@ class Reader {
 		return this.#older;
 	}
 
-	async until(hash: string): Promise<boolean> {
-		const found = () => this.#listing?.rows.some((row) => row.hash === hash) ?? false;
-		await this.#turn(async () => {
-			while (!found() && this.#listing?.next !== undefined) await this.#more(PAGE_MAX);
-		});
-		return found();
+	/** Page by page, each in its turn, so that other questions need not wait for all of them. */
+	async until(hash: string, signal: AbortSignal): Promise<Reached> {
+		await this.#last;
+		const start = this.#listing?.rows.length ?? 0;
+		for (;;) {
+			const listing = this.#listing;
+			if (signal.aborted || listing === undefined) return "stopped";
+			if (listing.rows.some((row) => row.hash === hash)) return "there";
+			if (listing.next === undefined) return "missing";
+			if (listing.rows.length - start >= REACH_MAX) return "far";
+			if (!(await this.#turn(() => this.#more(PAGE_MAX)))) return "stopped";
+		}
 	}
 
 	/** Runs `work` after everything asked before it; answers whether it worked. */
@@ -178,6 +201,10 @@ class Reader {
 				return true;
 			},
 			(failure: unknown) => {
+				if (isChordError(failure, "forbidden")) {
+					this.#listing = undefined;
+					this.#told.shown(undefined);
+				}
 				this.#told.failed(failure);
 				return false;
 			},
@@ -232,6 +259,21 @@ class Reader {
 		this.#listing = listing;
 		this.#told.shown(listing);
 	}
+}
+
+/** `value`, or while nobody can see the pane the one it had when somebody could last. */
+export function useWhileShown<T>(value: T): T {
+	const pane = usePaneShown();
+	const page = useSyncExternalStore(onVisibility, () => document.visibilityState === "visible");
+	const [last, setLast] = useState(value);
+	if (!pane || !page) return last;
+	if (last !== value) setLast(value);
+	return value;
+}
+
+function onVisibility(changed: () => void): () => void {
+	document.addEventListener("visibilitychange", changed);
+	return () => document.removeEventListener("visibilitychange", changed);
 }
 
 /** What is read of the session's agent: its conversations and whether they run. */

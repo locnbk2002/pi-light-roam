@@ -10,14 +10,14 @@ import {
 	ExpandMoreIcon,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, type Ref, useMemo, useState } from "react";
 import { type ChangedFile, type Commit, type Span, WORKING } from "./contract.ts";
 import styles from "./git-graph.module.css";
 import { messages } from "./messages.ts";
 import type { Picked } from "./pane.tsx";
 import { patchLines } from "./patch.ts";
 import { type Repo, useAnswer } from "./repo.ts";
-import { Labels, Said } from "./said.tsx";
+import { Labels, Said, visible } from "./said.tsx";
 
 export function Details({
 	repo,
@@ -27,6 +27,7 @@ export function Details({
 	onClose,
 	onCompare,
 	onGo,
+	section,
 }: {
 	readonly repo: Repo;
 	readonly picked: Picked;
@@ -37,6 +38,7 @@ export function Details({
 	readonly onClose: () => void;
 	readonly onCompare: () => void;
 	readonly onGo: (hash: string) => void;
+	readonly section: Ref<HTMLElement>;
 }) {
 	const { t } = useMessages(messages);
 	const span = useMemo(
@@ -44,7 +46,7 @@ export function Details({
 		[picked],
 	);
 	return (
-		<section aria-label={t("details")} className={styles.details} data-git-details="">
+		<section aria-label={t("details")} className={styles.details} data-git-details="" ref={section} tabIndex={-1}>
 			<header className={styles.detailsHead}>
 				<IconButton aria-label={t("back")} density="default" onClick={onClose} title={t("back")}>
 					<ArrowBackIcon />
@@ -112,7 +114,7 @@ function CommitFacts({
 		<>
 			<Labels copy labels={commit.labels} />
 			<pre className={styles.message}>
-				<bdi>{commit.message}</bdi>
+				<bdi>{visible(commit.message)}</bdi>
 			</pre>
 			{commit.cut ? <Text className={styles.note}>{t("messageCut")}</Text> : null}
 			<div className={styles.whole}>
@@ -268,7 +270,7 @@ const SIGNS = { same: " ", added: "+", removed: "-" } as const;
 function DiffText({ patch }: { readonly patch: string }) {
 	const { t } = useMessages(messages);
 	const lines = useMemo(() => patchLines(patch), [patch]);
-	const texts = useMemo(() => lines.map(({ text }) => text), [lines]);
+	const texts = useMemo(() => lines.map(({ text }) => visible(text)), [lines]);
 	const draw = useMemo(
 		() =>
 			(at: number, content: ReactNode): ReactNode => {
