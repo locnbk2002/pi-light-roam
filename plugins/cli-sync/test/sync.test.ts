@@ -317,7 +317,7 @@ describe("the place of a session begun in the CLI", () => {
 			await says(session, ["user: Hi", "assistant: Hello"]);
 			assert.equal((await place(session)).parent, w.pi);
 		};
-		await w.guestOf(await imported("made"));
+		await imported("made");
 		await stays("made");
 		await projectFor("Mine", w.work);
 		await stays("");

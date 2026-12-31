@@ -30,8 +30,8 @@ Restart CLIs that are already open, or run `/reload` in them.
   system's place for temporary files: without a project of yours, those sessions go to Global. Move a session, and it
   stays where you put it.
 - **Coming from 0.1.0,** which put sessions without a project into Global: at the first start those move into the
-  projects the plugin makes, also one you had moved to Global yourself. The plugin never moves them into a project of
-  yours, whose people could read them then. Move those, and archived ones, yourself.
+  projects the plugin makes then, also one you had moved to Global yourself. The plugin never moves them into a project
+  that was there before, whose people could read them then. Move those, and archived ones, yourself.
 - **It is made Private**, also in a shared project, as it holds what your terminal showed, tool results included. People
   with Viewer or Editor there don't see it until you share it. **Admins of the project do**, as they do every Private
   session: don't use this in a project whose Admins may not read your CLI sessions.

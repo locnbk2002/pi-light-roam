@@ -224,6 +224,8 @@ class Scanner {
 
 	/** Sessions not to be placed (again) while this runs, so it isn't looked up at every scan. */
 	readonly #placed = new Set<SessionId>();
+	/** The projects made in this scan. */
+	readonly #fresh = new Set<WorkspaceId>();
 	/** Projects are made one after the other: two sessions of a new folder share one. */
 	#grouping: Promise<unknown> = Promise.resolve();
 	/** When the names were compared last: a rename in Roam changes no file. */
@@ -235,6 +237,7 @@ class Scanner {
 	}
 
 	async scan(ctx: ServerCtx): Promise<void> {
+		this.#fresh.clear();
 		const files = await this.#files();
 		const names = Date.now() - this.#namedAt >= SCAN_MS;
 		if (names) this.#namedAt = Date.now();
@@ -341,9 +344,9 @@ class Scanner {
 	}
 
 	/**
-	 * Puts a session that an earlier version left in Pi itself into the project made for its folder, once: at the first
-	 * start of this version, or never. Not into a person's project: whoever has or gets access there, by a role, an
-	 * elevation or an invite, could read what was said before.
+	 * Puts a session that an earlier version left in Pi itself into the project made for its folder in this same scan, once
+	 * or never. Not into one that was there before: someone may have got access there meanwhile, by a role, an elevation
+	 * or an invite not used yet, and could read what was said before.
 	 */
 	async #place({ cli, session, file }: Pair, store: Reference<typeof PairStore>, ctx: ServerCtx): Promise<void> {
 		if (await store.isPlaced({ session }, ctx)) return;
@@ -356,7 +359,7 @@ class Scanner {
 			// Another session's file at this one's path says nothing about its folder.
 			if (read?.header.id !== cli) return;
 			const to = await this.#group(read.header.cwd, store, ctx);
-			if (to !== undefined && (await isUnshared(to, pi, store, ctx))) {
+			if (to !== undefined && this.#fresh.has(to) && (await isUnshared(to, ctx))) {
 				const top = await ctx.get(Workspace, { workspace: pi });
 				await withTicks(top, "move")!.moveWorkspace({ workspace: session, to }, ctx);
 			}
@@ -394,6 +397,7 @@ class Scanner {
 				ctx,
 			);
 			await store.grouped({ folder, project: workspace }, ctx);
+			this.#fresh.add(workspace);
 			return workspace;
 		};
 		const next = this.#grouping.then(run, run);
@@ -402,15 +406,8 @@ class Scanner {
 	}
 }
 
-/** Whether `project` is one the plugin made, still right below Pi itself, and no one but the machine's owner has a role in it. */
-async function isUnshared(
-	project: WorkspaceId,
-	pi: WorkspaceId,
-	store: Reference<typeof PairStore>,
-	ctx: ServerCtx,
-): Promise<boolean> {
-	if (!(await store.isGroup({ project }, ctx))) return false;
-	if ((await ctx.get(Workspace, { workspace: project })).info.value.parent !== pi) return false;
+/** Whether no one but the machine's owner has a role in `project`. */
+async function isUnshared(project: WorkspaceId, ctx: ServerCtx): Promise<boolean> {
 	const { person: owner } = await (await ctx.get(People, {})).owner({}, ctx);
 	const { persons } = await ctx.get(RolePersons, { workspace: project });
 	return persons.value.every((person) => person === owner);

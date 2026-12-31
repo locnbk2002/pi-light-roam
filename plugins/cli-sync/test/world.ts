@@ -15,7 +15,6 @@ import {
 	until,
 	uuidv7,
 	Workspace,
-	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { INPUT_ENTRY } from "@earendil-works/pi-roam/v1/harness";
@@ -25,7 +24,6 @@ import {
 	ids,
 	owner as machineOwner,
 	type PagePerson,
-	person,
 	TEST_MODEL_PROVIDER,
 	type TestServer,
 	testModelProvider,
@@ -87,8 +85,6 @@ export async function world(script: readonly string[]) {
 		asServer,
 		asOwner,
 		close: () => t.close(context),
-		/** Someone else, who may read `workspace` as its Admins do. */
-		guestOf: (workspace: WorkspaceId) => person(t, { name: "Guest", in: [workspace], role: "admin" }, context),
 		/** The Roam session of CLI session `cli`, once it is there. */
 		sessionOfCli: (cli: string) =>
 			eventually(`a session for ${cli}`, () =>
