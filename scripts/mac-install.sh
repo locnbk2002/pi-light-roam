@@ -102,7 +102,7 @@ need_root_folder() {
 }
 
 # Whether the policy of version $1 also names the models plugin.
-has_models() { grep -q '/models"' "$BASE/$1/pi.json"; }
+has_models() { grep -qs '/models"' "$BASE/$1/pi.json"; }
 
 # Stops unless version $1 is complete and all of it is root's.
 need_version() {
@@ -189,17 +189,16 @@ need_sources() {
 	[ "$found" = "$KIT_COMMIT" ] || die "tag $KIT_TAG in $KIT is commit $found, expected $KIT_COMMIT"
 }
 
-# Stops while the Pi's own pi.json also lists a repository whose plugin version $1 has: Pi Roam does not start with two
+# Stops while a pi.json of the user also lists a source with a plugin that version $1 has: Pi Roam does not start with two
 # plugins of one name.
 need_no_double() {
-	local name names=pi-light-kit
-	! has_models "$1" || names="$names pi-light-roam"
-	for name in $names; do
-		! as_user grep -qs "/$name[\"@.]" "$OWNER_HOME"/.config/pi/server/*/pi.json ||
-			die "$1 has a plugin that Pi would also get from GitHub, and then Pi Roam does not start.
-     Take the line with $name out of the plugin sources in $OWNER_HOME/.config/pi/server/default/pi.json first"
-	done
+	local found names=locbt.kit
+	! has_models "$1" || names="$names locbt.models"
+	found=$(as_user "$NODE" "$ROAM/scripts/listed-plugins.mjs" $names 2>&1) || die "$found.
+     Correct that first: Pi Roam does not start when a plugin comes from there and from $1 too"
 }
+# What need_no_double cannot find.
+HIDDEN="This script cannot see a plugin source that was added on Pi's Plugins page. Pi does not start with two of one plugin."
 
 # The link script, as the user: `link_skills --kit <folder> --apply` or `link_skills --remove`.
 link_skills() { as_user "$NODE" "$ROAM/scripts/link-skills.mjs" "$@"; }
@@ -281,7 +280,6 @@ cleanup() {
 
 # Makes version $1 the one Pi Roam loads at its next start; $2 is the one to go back to.
 switch_to() {
-	need_no_double "$1"
 	link_skills --kit "$BASE/$1/pi-light-kit" --dry-run >/dev/null || die "the skills link cannot be made"
 	NEXT=$(mktemp "$PI_FOLDER/.pi.json-XXXXXX") || die "cannot write in $PI_FOLDER"
 	{ printf '%s current=%s previous=%s\n' "$HEADER" "$1" "$2" && cat "$BASE/$1/pi.json"; } >"$NEXT" || die "cannot write the policy"
@@ -303,11 +301,13 @@ install_or_update() {
 		[ "$STATE" = ours ] || die "nothing is installed yet; use install"
 		[ "$CURRENT" != "$VERSION" ] || die "$VERSION is installed already; for another version you need a newer copy of this script"
 	fi
+	need_no_double "$VERSION"
 	say "This will" \
 		"  - make $BASE/$VERSION, owned by root" \
 		"    from $KIT ($KIT_TAG, $KIT_COMMIT)" \
 		"  - point $LINK to the skills in it, as $OWNER" \
 		"  - write $POLICY (now: $CURRENT)"
+	[ "$1" != install ] || say "$HIDDEN" "Go on only if pi-light-kit was not \"added here\" there: part 1 of the guide."
 	[ "$1" = install ] || confirm_maintenance
 	confirm "Pi must be stopped and its data backed up, as in the guide." yes
 	build
@@ -319,7 +319,10 @@ rollback() {
 	[ "$PREVIOUS" != none ] || die "there is no version before $CURRENT; remove takes it out"
 	[ -n "$NODE" ] || die "no Node found for $OWNER"
 	need_version "$PREVIOUS"
+	need_no_double "$PREVIOUS"
 	say "This will go back from $CURRENT to $PREVIOUS: the policy and the skills link. $CURRENT stays on the disk."
+	! has_models "$PREVIOUS" ||
+		say "$HIDDEN" "$PREVIOUS has the model list. Go on only if Models was gone from that page: part 6 of the guide."
 	confirm_maintenance
 	confirm "Pi must be stopped, as in the guide." yes
 	switch_to "$PREVIOUS" none
@@ -377,6 +380,7 @@ check() {
 		[ "$CURRENT" = none ] || look "installed version is whole" need_version "$CURRENT"
 		[ "$PREVIOUS" = none ] || look "version before it is whole" need_version "$PREVIOUS"
 		look "policy and skills link fit together" need_same_version
+		[ "$CURRENT" = none ] || [ -z "$NODE" ] || look "no pi.json lists a plugin of it too" need_no_double "$CURRENT"
 	fi
 	look "kit and Node of $OWNER" need_sources
 	say "     Node: ${NODE:-none}" "     skills link: $(readlink "$LINK" || echo none)"

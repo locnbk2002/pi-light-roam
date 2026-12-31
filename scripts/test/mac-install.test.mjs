@@ -68,9 +68,21 @@ u git config --global url.file:///home/user/remotes/.insteadOf https://github.co
 with_npm; mkdir -p "$P"
 start() { ends 0 pi_roam start --port 8899 --host 127.0.0.1; }
 sources() { u mkdir -p $C/server/default; printf '{ "plugins": { "sources": [%s] } }' "$(printf ', "%s"' "$@" | cut -c 3-)" | u tee $C/server/default/pi.json >/dev/null; }
-# Waits until Pi Roam lists a plugin so: it fetches the sources after its start.
-lists() { local n; for n in $(seq 100); do ends 0 pi_roam plugin list; ! grep -qE -- "$1" /tmp/out || return 0; sleep 0.2; done; fail "not listed: $1"; }
+# Waits until Pi Roam lists a plugin so and runs it: it fetches the sources after its start.
+lists() { local n; for n in $(seq 100); do ends 0 pi_roam plugin list; ! grep -v 'not running' /tmp/out | grep -qE -- "$1" || return 0; sleep 0.2; done; fail "not listed: $1"; }
+gone() { local n; for n in $(seq 100); do ends 0 pi_roam plugin list; grep -q -- "$1" /tmp/out || return 0; sleep 0.2; done; fail "still listed: $1"; }
+# The commands and texts of the guides, as somebody copies them. TextEdit is not here: the file it would open is empty.
+guide() { u bash -c ". $ROAM/names.sh; $1" | sed 's/#.*/#(link)/'; return \${PIPESTATUS[0]}; }
+printf '#!/bin/sh\\n[ "$1" = -e ] && [ -e "$2" ] && [ ! -s "$2" ] || exit 1\\n' >/srv/bin/open; chmod 755 /srv/bin/open
 `;
+
+/** The one block of commands or JSON in the guide `name` that has `text`, as somebody copies it. */
+function inGuide(name, text) {
+	const blocks = readFileSync(join(REPO, "docs", name), "utf8").split("```").filter((_, at) => at % 2 === 1);
+	const found = blocks.map((block) => block.replace(/^ {3}/gm, "").replace(/^\w+\n/, "")).filter((block) => block.includes(text));
+	assert.equal(found.length, 1, text);
+	return found[0];
+}
 
 /** Runs `text` as root on a new small system made from the folders in `files`. */
 function scene(files, text) {
@@ -99,8 +111,9 @@ describe("with a made-up kit", { skip }, () => {
 			return commit(kit, `v${version}`);
 		});
 		writeFileSync(join(kit, "uncommitted.txt"), "x");
-		writeFileSync(join(roam, "plugins/models/plugin.json"), "{}");
-		cpSync(join(REPO, "scripts/link-skills.mjs"), join(roam, "scripts/link-skills.mjs"));
+		writeFileSync(join(roam, "plugins/models/plugin.json"), '{ "name": "locbt.models" }');
+		writeFileSync(join(roam, "package.json"), '{ "chord": { "plugins": ["plugins/models"] } }');
+		for (const name of ["link-skills.mjs", "listed-plugins.mjs"]) cpSync(join(REPO, "scripts", name), join(roam, "scripts", name));
 		const models = commit(roam);
 		const next = pinned("v0.2.0", commits[1]);
 		const earlier = EARLIER.replace(/^MODELS_COMMIT=.*$/m, `MODELS_COMMIT=${models}`);
@@ -191,9 +204,31 @@ describe("with a made-up kit", { skip }, () => {
 			update 0 mac-install.sh; ! grep -q '/models"' "$P/pi.json" || fail 'still in the policy'; ends 0 u bash $S/mac-install.sh check
 			ends 0 bash $S/mac-install.sh rollback <<<$'CHECKED\\nyes'; same "$(tail -n +2 "$P/pi.json")" "$policy"; same "$(readlink $LINK)" "$skills"
 			ends 0 u bash $S/mac-install.sh check; V=$(echo "$B"/kit-*-models-*); mv "$V/models" /tmp/; ends 1 u bash $S/mac-install.sh check; says 'is not complete'; mv /tmp/models "$V/"
-			u mkdir -p $C/server/default; echo '{ "plugins": { "sources": ["git:github.com/locnbk2002/pi-light-roam"] } }' | u tee $C/server/default/pi.json >/dev/null
-			update; before=$(snap); ends 1 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'; says 'line with pi-light-roam'; same "$before" "$(snap)"
-			ends 0 bash $S/mac-install-2.sh remove <<<$'CHECKED\\nyes'; [ ! -L $LINK ] && [ -z "$(ls -A "$P")" ] || fail 'something is left'
+			update; ends 0 bash $S/mac-install-2.sh remove <<<$'CHECKED\\nyes'; [ ! -L $LINK ] && [ -z "$(ls -A "$P")" ] || fail 'something is left'
+		`);
+	});
+
+	it("stops when a pi.json names a plugin of the version too, however it is written, and only then", () => {
+		const doubles = [
+			...["git:github.com/o/pi-light-roam", "git:github.com/o/pi-light-roam/", "git:GitHub.com/O/Pi-Light-Roam.git", "https://github.com/o/pi-light-roam.git@v0.1.1"],
+			...["ssh://git@github.com:22/o/pi-light-roam@heads/main", "git@github.com:o/pi-light-roam.git", "git:git@github.com:o/pi-light-roam/", "git:github.com/o/pi-light-kit"],
+			...["/home/user/pi-light-roam", "~/pi-light-roam/plugins/models", "../../../../pi-light-roam/plugins/models", "dir:/home/user/pi-light-roam/plugins/models"],
+		];
+		const others = '// "git:github.com/o/pi-light-kit",\n"git:github.com/pi-light-roam/other", "git:github.com/o/pi-light-roam-2", "npm:pi-light-roam", // "x\n"~/not-there",';
+		scene(files, `
+			write() { u mkdir -p $C/server/$1; u tee $C/server/$1/pi.json >/dev/null; }; list() { echo "{ \\"plugins\\": { \\"sources\\": [ $1 ], }, }"; }
+			ends 0 bash $S/earlier.sh install <<<yes; update; before=$(snap); u mkdir $C/server; u touch $C/server/.DS_Store
+			for one in ${doubles.map((one) => `'${one}'`).join(" ")}; do
+				list "\\"$one\\"" | write studio; ends 1 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'; says '^STOPPED: .*server/studio/pi.json lists '; same "$before" "$(snap)"
+			done
+			list '"git:github.com/o/pi-light-roam"' | write studio; ends 0 u bash $S/mac-install-2.sh check
+			list '"git:github.com/o/pi-light-kit/"' | write studio; ends 1 u bash $S/mac-install-2.sh check; says 'NO +no pi.json lists'; says 'studio/pi.json lists pi-light-kit'
+			for bad in '{ "plugins": ' '{ "plugins": { "sources": "git:x" } }'; do echo "$bad" | write studio; ends 1 bash $S/mac-install-2.sh rollback; says 'studio/pi.json (is not|are not)'; same "$before" "$(snap)"; done
+			chmod 0 $C/server/studio/pi.json; ends 1 bash $S/mac-install-2.sh rollback; says 'permission denied.*studio/pi.json'; chmod 644 $C/server/studio/pi.json
+			list "$(printf '${others.replaceAll("\n", "\\n")}')" | write studio; u touch $C/server/studio/empty; : | write default
+			ends 0 bash $S/mac-install-2.sh rollback <<<$'CHECKED\\nyes'; says 'cannot see a plugin source that was added on'; ends 0 u bash $S/mac-install-2.sh check
+			list '"git:github.com/o/pi-light-roam"' | write default; ends 1 u bash $S/mac-install-2.sh check; says 'default/pi.json lists pi-light-roam, which brings locbt.models'
+			ends 0 bash $S/mac-install-2.sh remove <<<$'CHECKED\\nyes'; install; says 'cannot see a plugin source that was added on'
 		`);
 	});
 
@@ -300,6 +335,8 @@ const skipReal = skip || (kitIsThere ? false : "no checkout of the kit; name one
 
 describe("with the real kit and Pi Roam", { skip: skipReal }, () => {
 	let files;
+	/** The names of this repository's plugins. */
+	let plugins;
 	before(() => {
 		files = join(folder, "real");
 		mkdirSync(files);
@@ -316,7 +353,17 @@ describe("with the real kit and Pi Roam", { skip: skipReal }, () => {
 		writeFileSync(join(roam, "scripts/broken.sh"), pinned("v99.0.0", commit(kit, "v99.0.0")));
 		writeFileSync(join(roam, "scripts/mac-install.sh"), SCRIPT);
 		writeFileSync(join(roam, "scripts/earlier.sh"), EARLIER);
-		// What GitHub has: the kit, and this repository with the models plugin and one more, later with a third.
+		cpSync(join(REPO, "scripts/listed-plugins.mjs"), join(roam, "scripts/listed-plugins.mjs"));
+		const copied = {
+			"names.sh": inGuide("mac-install.md", "waiting()"),
+			"open.sh": inGuide("mac-install.md", "open -e"),
+			"strict.json": inGuide("mac-install.md", '"sources"'),
+			"open-github.sh": inGuide("install-from-github.md", "open -e"),
+			"github.json": inGuide("install-from-github.md", '"sources"'),
+			"link.sh": inGuide("install-from-github.md", "ln -sfn"),
+		};
+		for (const [name, text] of Object.entries(copied)) writeFileSync(join(roam, name), text);
+		// What GitHub has: the kit, and this repository as it is, later with one more plugin.
 		git(kit, "checkout", "-q", pin("KIT_COMMIT"));
 		// npm looks up also the packages it leaves out, unless the repository has npm's lock file, and here is no network.
 		const { devDependencies, ...published } = JSON.parse(readFileSync(join(kit, "package.json"), "utf8"));
@@ -324,19 +371,17 @@ describe("with the real kit and Pi Roam", { skip: skipReal }, () => {
 		commit(kit);
 		git(kit, "branch", "-f", "main");
 		git(roam, "checkout", "-q", "--detach");
+		git(roam, "branch", "-f", "main");
 		const listed = JSON.parse(readFileSync(join(roam, "package.json"), "utf8"));
-		listed.chord.plugins = ["plugins/models"];
-		for (const [name, branch] of [["extra", "main"], ["later", "later"]]) {
-			const at = join(roam, "plugins", name);
-			mkdirSync(at);
-			writeFileSync(join(at, "plugin.json"), JSON.stringify({ name: `locbt.${name}`, version: "1.0.0", title: name, description: "For a test." }));
-			writeFileSync(join(at, "server.ts"), "import { defineFacet } from '@earendil-works/pi-roam/v1';\nexport default defineFacet(() => {});\n");
-			listed.chord.plugins.push(`plugins/${name}`);
-			writeFileSync(join(roam, "package.json"), JSON.stringify(listed));
-			git(roam, "add", "plugins", "package.json");
-			git(roam, "commit", "-qm", "x");
-			git(roam, "branch", "-f", branch);
-		}
+		plugins = listed.chord.plugins.map((path) => JSON.parse(readFileSync(join(roam, path, "plugin.json"), "utf8")).name);
+		mkdirSync(join(roam, "plugins/later"));
+		writeFileSync(join(roam, "plugins/later/plugin.json"), JSON.stringify({ name: "locbt.later", version: "1.0.0", title: "Later", description: "For a test." }));
+		writeFileSync(join(roam, "plugins/later/server.ts"), "import { defineFacet } from '@earendil-works/pi-roam/v1';\nexport default defineFacet(() => {});\n");
+		listed.chord.plugins.push("plugins/later");
+		writeFileSync(join(roam, "package.json"), JSON.stringify(listed));
+		git(roam, "add", "plugins", "package.json");
+		git(roam, "commit", "-qm", "x");
+		git(roam, "branch", "later");
 	});
 
 	it("Pi Roam takes the installed folders, locks the switches, and refuses a kit that is not root's", () => {
@@ -355,47 +400,66 @@ describe("with the real kit and Pi Roam", { skip: skipReal }, () => {
 		`);
 	});
 
-	it("takes the plugins of one Git source beside the installed kit, each with a switch, and never two of one name", () => {
+	it("the strict guide brings the optional plugins with the first start, each with a switch, and its way back leaves one model list", () => {
 		scene(files, `${GITHUB}
-			ends 0 bash $S/earlier.sh install <<<yes; update 0 mac-install.sh; sources $ROAM_GIT; start; lists 'locbt.models +on +git:'
-			ends 0 pi_roam plugin list; says 'locbt.extra +on +git:'; says 'locbt.kit +required +/Library'; ends 1 pi_roam plugin off locbt.kit; says 'required'
-			ends 0 pi_roam plugin off locbt.models; ends 0 pi_roam plugin list; says 'locbt.models +off'; says 'locbt.extra +on'
-			ends 0 pi_roam stop; before=$(snap); ends 1 bash $S/mac-install.sh rollback <<<$'CHECKED\\nyes'; says 'line with pi-light-roam'; same "$before" "$(snap)"
-			u rm $C/server/default/pi.json; ends 0 bash $S/mac-install.sh rollback <<<$'CHECKED\\nyes'
+			ends 0 bash $S/earlier.sh install <<<yes; update 0 mac-install.sh; ends 0 u bash $ROAM/open.sh; u cp $ROAM/strict.json $C/server/default/pi.json; start; lists 'locbt.models +on +git:'
+			ends 0 pi_roam plugin list; says 'locbt.cli-sync +on +git:'; says 'locbt.kit +required +/Library'; ends 1 pi_roam plugin off locbt.kit; says 'required'
+			ends 0 pi_roam plugin off locbt.models; ends 0 pi_roam plugin list; says 'locbt.models +off'; says 'locbt.cli-sync +on'
+			sources; gone locbt.models; ends 0 pi_roam stop; ends 0 bash $S/mac-install.sh rollback <<<$'CHECKED\\nyes'
 			start; ends 0 pi_roam plugin list; says 'locbt.models +required +/Library'; ends 0 pi_roam stop
 		`);
 	});
 
-	it("the source list in the guide for GitHub brings both; an update adds a new plugin and keeps the switches; a tag goes back", () => {
-		const list = readFileSync(join(REPO, "docs/install-from-github.md"), "utf8").split("```").find((block) => block.startsWith("json\n")).slice(5);
-		writeFileSync(join(files, "roam/from-github.json"), list);
+	it("a source added in Pi stops the start after going back to a version with the model list, and update repairs it", () => {
 		scene(files, `${GITHUB}
-			u mkdir -p $C/server/default; u cp $ROAM/from-github.json $C/server/default/pi.json; start; lists 'locbt.kit +on +git:'; lists 'locbt.extra +on +git:'
+			ends 0 bash $S/earlier.sh install <<<yes; update 0 mac-install.sh; start; ends 0 pi_roam plugin install $ROAM_GIT --yes; lists 'locbt.models +on +git:'; ends 0 pi_roam stop
+			ends 0 bash $S/mac-install.sh rollback <<<$'CHECKED\\nyes'; says 'cannot see a plugin source'
+			ends 1 pi_roam start --port 8899 --host 127.0.0.1; says '"locbt.models" is also claimed'
+			ends 0 bash $S/mac-install.sh update <<<$'BROKEN\\nyes'; start; lists 'locbt.models +on +git:'
+			ends 0 pi_roam plugin remove $ROAM_GIT; gone locbt.models; ends 0 pi_roam stop; ends 0 bash $S/mac-install.sh rollback <<<$'CHECKED\\nyes'; start; ends 0 pi_roam stop
+		`);
+	});
+
+	it("the guide for GitHub brings both; an update adds a new plugin and keeps the switches; a tag goes back", () => {
+		scene(files, `${GITHUB}
+			ends 0 u bash $ROAM/open-github.sh; u cp $ROAM/github.json $C/server/default/pi.json; start; lists 'locbt.kit +on +git:'; lists 'locbt.cli-sync +on +git:'
+			ends 0 u bash $ROAM/link.sh; [ -e $LINK/cook/SKILL.md ] || fail 'the link in the guide'
 			ends 0 pi_roam config check; says 'pi.mcp.files/lock +applied'; says 'pi.prompt.templates/lock +applied'
 			ends 0 pi_roam plugin off locbt.models; u git -C /home/user/remotes/pi-light-roam tag v0.0.1 main; publish $ROAM later; ends 0 pi_roam plugin update $ROAM_GIT
-			ends 0 pi_roam plugin list; says 'locbt.models +off'; says 'locbt.extra +on'; says 'locbt.later +on'
-			sources $KIT_GIT $ROAM_GIT@v0.0.1; lists 'locbt.extra +on +.*@v0.0.1'; ends 0 pi_roam plugin list; says 'locbt.models +off'
-			for n in $(seq 100); do ends 0 pi_roam plugin list; grep -q locbt.later /tmp/out || break; sleep 0.2; done; ! grep -q locbt.later /tmp/out || fail 'still there'
-			ends 0 pi_roam stop; u mkdir -p $C/skills; u ln -s "$(echo /home/user/Library/*/Pi/pis/default/plugin-sources/git-pi-light-kit-y7qbkyrgklvqy)/skills" $LINK; [ -e $LINK/cook/SKILL.md ] || fail 'the link in the guide'
-			ends 1 bash $S/mac-install.sh install <<<yes; says 'line with pi-light-kit'; [ ! -e "$P/pi.json" ] || fail 'not undone'
-			sources $ROAM_GIT; install; start; lists 'locbt.extra +on +git:'; ends 0 pi_roam plugin list; says 'locbt.kit +required +/Library'; ends 0 pi_roam stop
+			ends 0 pi_roam plugin list; says 'locbt.models +off'; says 'locbt.cli-sync +on'; says 'locbt.later +on'
+			sources $KIT_GIT $ROAM_GIT@v0.0.1; lists 'locbt.cli-sync +on +.*@v0.0.1'; ends 0 pi_roam plugin list; says 'locbt.models +off'; gone locbt.later; ends 0 pi_roam stop
 		`);
 	});
 
-	it("the gate answers the probe with all plugins of the Git source on, each one off, and all off", () => {
+	it("the guides lead from GitHub to the strict way and back, and calls stay refused on the way until they are lifted", () => {
 		scene(files, `${GITHUB}
-			ends 0 probe switches $KIT_GIT $ROAM_GIT; same "$(grep -c 'The self-check found every part of the gate' /tmp/out)" 4
-			for off in 'locbt.extra locbt.models' locbt.extra locbt.models none; do says "^--- off: $off$"; done
-			for name in extra models; do for on in on off; do same "$(grep -c "^locbt.$name: free $on" /tmp/out)" 2; done; done
+			u mkdir -p $C/server/default; u cp $ROAM/github.json $C/server/default/pi.json; start; lists 'locbt.kit +on +git:'; ends 0 u bash $ROAM/link.sh; ends 0 pi_roam stop
+			ends 1 bash $S/mac-install.sh install <<<yes; says 'default/pi.json lists pi-light-kit'; [ ! -e "$P/pi.json" ] || fail 'installed'
+			u sed -i 's/"git:[^"]*pi-light-kit", //' $C/server/default/pi.json; grep -q pi.mcp.files $C/server/default/pi.json || fail 'no locks'
+			install; start; lists 'locbt.models +on +git:'; ends 0 pi_roam plugin list; says 'locbt.kit +required +/Library'
+			ends 0 guide 'waiting refuse'; ends 0 guide 'waiting withdraw'; says '^CHECKED'; ends 0 pi_roam stop; start; ends 0 guide 'waiting list'; says '^CHECKED'; ends 0 pi_roam stop
+			ends 0 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; u cp $ROAM/github.json $C/server/default/pi.json; start; lists 'locbt.kit +on +git:'; lists 'locbt.models +on +git:'
+			ends 0 u bash $ROAM/link.sh; ends 0 guide 'waiting list'; says '^CHECKED'; ends 0 guide 'waiting resume'; ends 1 guide 'waiting list'; ends 0 pi_roam config check; says 'pi.prompt.templates/lock +applied'; ends 0 pi_roam stop
 		`);
 	});
 
-	it("a model list survives when its plugin comes from the policy, a folder, Git and the policy again, also after it was off", () => {
+	it("the gate answers the probe with this repository's plugins on, each one off, and all off, in both ways of installing", () => {
+		scene(files, `${GITHUB}
+			for way in github strict; do
+				if [ $way = github ]; then ends 0 probe switches $KIT_GIT $ROAM_GIT; says '^locbt.kit: free on'; else install; ends 0 probe switches $ROAM_GIT; says '^locbt.kit: required'; fi
+				same "$(grep -c '^--- off: ' /tmp/out)" ${plugins.length + 2}; same "$(grep -c 'The self-check found every part of the gate' /tmp/out)" ${plugins.length + 2}
+				for name in ${plugins.join(" ")}; do same "$(grep -c "^$name: free off" /tmp/out)" 2; same "$(grep -c "^$name: free on" /tmp/out)" ${plugins.length}; done
+			done
+		`);
+	});
+
+	it("a model list survives when its plugin comes from the policy, Git, a folder and the policy again, and when it is switched off and on", () => {
 		const list = '^list: .*"models":\\[.*"p-1".*"My account".*"model-1".*"high".*"p-2".*"roles":\\{"counsel":.*"model-2"';
 		scene(files, `${GITHUB}
 			ends 0 bash $S/earlier.sh install <<<yes; ends 0 probe make-list; says 'locbt.models: required'; update 0 mac-install.sh
-			for from in $ROAM/plugins/models $ROAM_GIT; do ends 0 probe read-list $from; says 'locbt.models: free on'; says '${list}'; done
-			ends 0 bash $S/mac-install.sh rollback <<<$'CHECKED\\nyes'; ends 0 probe read-list; says 'locbt.models: required'; says '${list}'
+			state() { sed -n "/^--- after switching $1\$/,/^---\\|^list/s/^locbt.models: //p" /tmp/out; }
+			for from in $ROAM_GIT $ROAM/plugins/models; do ends 0 probe read-list $from; same "$(state off)" 'free off'; same "$(state on)" 'free on'; says '${list}'; done
+			ends 0 bash $S/mac-install.sh rollback <<<$'CHECKED\\nyes'; ends 0 probe read-list; says '^not switched off'; same "$(state off)" required; says '${list}'
 		`);
 	});
 
@@ -408,12 +472,7 @@ describe("with the real kit and Pi Roam", { skip: skipReal }, () => {
 	});
 
 	it("the commands in the guide stop, back up and restore Pi, and reach the waiting calls", () => {
-		const blocks = readFileSync(join(REPO, "docs/mac-install.md"), "utf8").split("```").filter((block) => block.startsWith("sh\n")).map((block) => block.slice(3));
-		const block = (text) => {
-			const found = blocks.filter((one) => one.includes(text));
-			assert.equal(found.length, 1, text);
-			return found[0].replace(/^ {3}/gm, "");
-		};
+		const block = (text) => inGuide("mac-install.md", text);
 		const [names, backup, restore] = [block("waiting()"), block("BACKUP IS GOOD"), block("RESTORED")];
 		const save = block("SAVED in");
 		assert.ok(restore.startsWith("BACKUP="));

@@ -6,7 +6,7 @@
 //   mac-probe.mjs wait                    a call that waits for an answer, and the steps before an update, with a restart
 //   mac-probe.mjs updated                 on the data `wait` left: a call before and after calls are allowed again
 //   mac-probe.mjs make-list <source>...   changes Global's model list as the owner, and tells the plugins
-//   mac-probe.mjs read-list <source>...   on the data `make-list` left: the plugins, then that list, after its plugin was off if it can be
+//   mac-probe.mjs read-list <source>...   on the data `make-list` left: the plugins, then that list, after trying to switch its plugin off and on
 //   mac-probe.mjs switches <source>...    has the gate answer with the optional plugins off, each one alone off, and all on
 //
 // The sources are those that the Pi's own pi.json lists, beside the device policy's.
@@ -52,6 +52,10 @@ const command = async (name, args) => (await server.host.registry(ServerCommands
 const ours = async () => (await command("plugin-list")).plugins.filter(({ name }) => name.startsWith("locbt."));
 const tellPlugins = async () => {
 	for (const { name, switch: current } of await ours()) console.log(`${name}: ${current?.kind}${current?.kind === "free" ? ` ${current.on ? "on" : "off"}` : ""}`);
+};
+const switchPlugin = async (name, on) => {
+	const { ok, lines } = await command("plugin-switch", { plugins: [name], on });
+	if (!ok) console.log(`not switched ${on ? "on" : "off"}: ${lines.join(" ")}`);
 };
 
 /** Runs `work` as the owner. */
@@ -177,11 +181,12 @@ const modes = {
 	async "read-list"(...sources) {
 		await openWith(readFileSync(KEPT, "utf8"), sources);
 		await tellPlugins();
-		const { ok } = await command("plugin-switch", { plugins: ["locbt.models"], on: false });
-		if (ok) {
-			await command("plugin-switch", { plugins: ["locbt.models"], on: true });
-			server = await server.restart(context);
+		for (const on of [false, true]) {
+			await switchPlugin("locbt.models", on);
+			console.log(`--- after switching ${on ? "on" : "off"}`);
+			await tellPlugins();
 		}
+		server = await server.restart(context);
 		const read = await withList(async (list, ctx) => {
 			const seen = withTicks(list, "read");
 			return { models: await until(seen.models, () => true, ctx), roles: await until(seen.roles, () => true, ctx) };
@@ -193,7 +198,7 @@ const modes = {
 		await openWith(mkdtempSync("/tmp/data-"), sources);
 		const optional = (await ours()).map(({ name }) => name).filter((name) => name !== "locbt.kit");
 		for (const off of [optional, ...optional.map((name) => [name]), []]) {
-			for (const name of optional) await command("plugin-switch", { plugins: [name], on: !off.includes(name) });
+			for (const name of optional) await switchPlugin(name, !off.includes(name));
 			console.log(`--- off: ${off.join(" ") || "none"}`);
 			await tellPlugins();
 			console.log((await agentWith([PROBE])).replaceAll("\n", " "));
