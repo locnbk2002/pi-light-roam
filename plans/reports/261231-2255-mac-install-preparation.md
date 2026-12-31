@@ -1,20 +1,23 @@
 # The kit on the Mac mini: script, guide and rehearsal
 
 **Outcome:** the script and the guide are ready, and everything asked for was rehearsed on the laptop and worked. Nothing
-was changed on the Mac. Before the owner runs the script, a second person or model should review it.
+was changed on the Mac. GPT-6.2 Sol reviewed the first version, and its findings are fixed. Nobody has reviewed the fixes yet.
 
 | File | What |
 |---|---|
-| `scripts/mac-install.sh` | `check`, `install`, `update`, `rollback`, `remove`; 349 lines |
+| `scripts/mac-install.sh` | `check`, `install`, `update`, `rollback`, `remove`; 398 lines |
 | `docs/mac-install.md` | The owner's guide |
 | `scripts/test/mac-install.test.mjs`, `mac-system.sh`, `mac-probe.mjs` | The rehearsal as automated tests |
 
 ## How the script works
 - It installs kit `v0.14.0` (`be197f1`) and `plugins/models` (`eeaae9d`). Both commits are fixed at the top of the script.
 - Root takes the files as Git objects and works out their hashes again. Other content than the fixed commits cannot get
-  in, and no Git setting of the user runs as root.
+  in. Root's Git runs with an empty environment and its own empty repository, so it reads none of the user's settings.
+  That follows from how it is built; no test proves it.
 - Every version gets its own folder below `/Library/Application Support/Pi/pi-light`. The skills link moves first, then
   one rename changes the policy file. Pi Roam takes it at its next start.
+- Only one run at a time. After a hard kill the next run is refused and names the command that clears the lock.
+- It deletes only what it made: its own marked folder, and the skills link only when that leads into this folder.
 - Old versions stay on the disk (6 MB each) until `remove`.
 
 ## Proposal: prompt templates locked by the policy
@@ -33,19 +36,24 @@ On a small system with real root ownership and Pi Roam 1.12.0, without `sudo`:
 | Install | Works. Only committed files, all root's, the exact commits recorded |
 | Probe in a running session | "The self-check found every part of the gate" for 0.14.0. An agent could not change the policy |
 | Update, rollback, remove | Work. Pi Roam loads the new version only after a restart |
-| Maintenance commands from the installed kit | `refuse`, `withdraw`, `list` and `resume` worked, but no calls were waiting |
+| Maintenance commands from the installed kit | `refuse`, `withdraw`, `list` and `resume` worked with the real server |
+| A waiting call across these steps, a restart and an update | It was withdrawn and never ran. The new version refused every call until `resume` |
 | Kit owned by the user, or a folder above it writable | Pi Roam did not start and named the folder; `check` found it too |
 | Broken kit | No new session started; `rollback` repaired it |
 | Way out without the script (policy moved away) | Pi Roam started without the kit |
 | Failure or hard kill at three moments of an update | The old policy and version stayed, and a new run worked |
+| Two runs at once | The second is refused; the first finishes |
+| Hard kill during rollback, or in `remove` after the policy is gone | `check` says so; the same command run again finishes it |
+| `remove` with a foreign folder, or a link to a checkout | The folder is refused; the link is left alone |
+| Access lists as on macOS, imitated | One that allows more, or cannot be read, stops the script |
 | Foreign or edited policy, policy drop-in, managed policy | Refused, nothing changed |
 | Moved tag, faked commit, foreign skills link | Refused, nothing changed |
 | Backup and restore of Pi's data folder | Pi Roam started from the restored copy |
 | The script with bash 3.2 and BSD tools | Works, in a throwaway container |
 
-The hard kill right after the skills link leaves the new skills with the old guards. The next run repairs that.
-All 74 tests pass, 9 of them new, and the typecheck is clean. The bash 3.2 and BSD run, the backup and the way out without
-the script were done by hand and are not automated tests.
+All 81 tests pass, 16 of them for the installation, and the typecheck is clean. The tests also run the guide's own commands
+for the waiting calls, the backup, the restore and saving the policy. Not automated: the run with bash 3.2 and BSD tools. For
+the six script findings a test failed on the old script first; the test with the waiting call passed at once.
 
 ## What has to change in pi-light-kit
 **Every script of a skill asks a person.** With the skills linked to the installed kit:
@@ -60,9 +68,11 @@ folder when root owns it. It is worth fixing before the week of real work.
 ## What only the Mac can show
 - Whether `/Library/Application Support` is writable by the `admin` group. The script would then stop. `check` tells.
 - Whether `/usr/bin/git` works there (Apple's command line tools). `check` tells.
-- Whether quitting the app also stops its server. The guide has a look at that.
+- Whether **Stop** in the app really stops the Pi. The guide checks it with `list` from the app's own copy.
+- Whether the app's own Node and Pi Roam are where Pi Roam's documentation says. Every maintenance command needs them.
+- Whether the guide's commands work in zsh, the Mac's shell. They were run in bash only.
 - Whether the app reads the policy as `pi-roam` on Linux did, and whether the guard scripts run there. The probe tells.
-- The access list check in the script: Linux has no such lists.
+- The access list check with real lists: on Linux it was only imitated.
 - The names of buttons in the app. They come from Pi Roam's texts and documentation, not from a look at the app.
 - Whether the Claude sign-in, the search from a Claude session and its cost are as expected.
 
@@ -74,8 +84,8 @@ The times are estimates for a person. Copying `pi-light-roam` to the Mac and run
 
 | Step | About |
 |---|---|
-| Let agents finish, quit Pi, look whether the server is gone | 5 min |
-| Backup (or over SSH) | 5 min, depends on the size |
+| Let agents finish, stop Pi and check that it is stopped | 5 min |
+| Backup with the check that it can be read (or over SSH) | 5 to 10 min, depends on the size |
 | `sudo … install` | 2 min |
 | Open Pi, new session, probe | 3 min |
 | Switch off terminal tools, look at prompt templates | 3 min |
@@ -83,11 +93,12 @@ The times are estimates for a person. Copying `pi-light-roam` to the Mac and run
 | Model list and Session defaults | 5 min |
 | One test message, then delete "Anthropic Team" | 3 min |
 | Two web searches | 5 min |
-| **First installation together** | **about 35 min** |
-| A later update, rollback or removal | 15 to 20 min, more with many agents at work |
+| **First installation together** | **about 35 to 40 min** |
+| A later update or rollback, with two stops and a backup | 20 to 30 min, more with many agents at work |
+| Removal | 30 min or more, because archived sessions have to be emptied first |
 
 He should compare the script with the reviewed one before using `sudo`: `shasum -a 256 scripts/mac-install.sh` gives
-`e4f21698e0f5ecef436ca87d075988690c27c88099aa6c8e983e58fe6f5bfc72`. This changes with every edit.
+`53804d9683508a845f77dad970a02d98bbccada84b22a98334aa5379b1f08ccb`. This changes with every edit.
 
 ## Notes
 - The privacy guard took a text pattern in my test file for a sensitive file and blocked the command. I created the file
@@ -97,10 +108,10 @@ He should compare the script with the reviewed one before using `sudo`: `shasum 
 ## Open questions
 1. Is the lock on prompt templates in the policy accepted?
 2. Should the skill script cards be fixed in the kit before the first installation, or after it?
-3. Who reviews the script before it runs with `sudo`?
+3. Who reviews the fixes before the script runs with `sudo`?
 
 Status: DONE_WITH_CONCERNS
 Summary: The install script and the owner's guide are ready, and install, probe, update, rollback, remove and the failure
 cases passed on the laptop with real root ownership.
-Concerns: The script has had no independent review. Skill scripts ask a person each time until the kit changes. macOS
+Concerns: The fixes after the review have not been reviewed. Skill scripts ask a person each time until the kit changes. macOS
 itself is untested.
