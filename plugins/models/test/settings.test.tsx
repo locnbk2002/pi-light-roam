@@ -138,13 +138,23 @@ it("keeps a medium that was saved before, and says how to change it", async () =
 	await page.screen.findByText(/if you did not choose it, set it to "Automatic"/);
 });
 
-it("keeps the level of a place whose model is changed", async () => {
+it("makes a model that replaces another one automatic", async () => {
 	const page = await listPage([CLAUDE]);
 	const entry = await page.screen.findByRole("region", { name: "1. Preferred claude-test" });
 	await page.user.click(await within(entry).findByRole("combobox", { name: "Model" }));
 	await page.user.click(await page.screen.findByRole("option", { name: /GPT Test/ }));
-	await showing("1. Preferred gpt-test");
-	assert.equal(savedModels(page)[0]?.thinking, "high");
+	await showsLevel(page, "1. Preferred gpt-test", "Automatic");
+	assert.deepEqual(savedModels(page).map(({ model, thinking }) => [model, thinking]), [["gpt-test", undefined]]);
+});
+
+it("keeps the level when the same model is picked again", async () => {
+	const page = await listPage([CLAUDE]);
+	const name = "1. Preferred claude-test";
+	const entry = await page.screen.findByRole("region", { name });
+	await page.user.click(await within(entry).findByRole("combobox", { name: "Model" }));
+	await page.user.click(await page.screen.findByRole("option", { name: /Claude Test/ }));
+	await showsLevel(page, name, "high");
+	assert.ok(!page.calls.log.some(({ method }) => method === "setModels"));
 });
 
 it("offers no further role once the list has all it takes", async () => {

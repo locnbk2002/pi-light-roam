@@ -12,7 +12,7 @@ one, sessions run as before and agents are told to choose a reviewer from anothe
 1. Open **Settings** of the place: Global, a project or another workspace.
 2. Choose **Model list**. In a place that inherits one, choose **Override here** first to make its own.
 3. Under **Add a model**, pick a model. The picker shows what the connected providers offer there. Its **Thinking** level
-   is **Automatic** until you choose another one.
+   is **Automatic** until you choose another one, also when the model takes the place of another.
 4. The arrows change the order, the bin removes a model.
 5. Under **Models for roles**, type a role's name and pick its model.
 

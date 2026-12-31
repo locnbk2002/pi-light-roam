@@ -201,8 +201,13 @@ function Model({
 	const offer = rows === undefined ? undefined : offerOf(entry, rows);
 	const model = offer?.kind === "offered" ? offer.model : undefined;
 	const gone = offer !== undefined && model === undefined;
-	// Another model in the same place keeps the level a person gave that place.
-	const pick = onChange && ((choice: ModelChoice) => onChange(atLevel(entryOf(choice, rows), entry.thinking)));
+	// Another model starts automatic, as a new entry does: a level was chosen for the model that was there. The same one
+	// picked again changes nothing.
+	const pick =
+		onChange &&
+		((choice: ModelChoice) => {
+			if (choice.provider !== model?.choice.provider || choice.model !== model.choice.model) onChange(entryOf(choice, rows));
+		});
 	return (
 		<section aria-label={`${heading} ${entry.model}`} data-model-list-entry={offer?.kind ?? "loading"}>
 			<RowNote end={children}>{heading}</RowNote>
