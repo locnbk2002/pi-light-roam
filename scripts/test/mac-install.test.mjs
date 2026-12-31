@@ -107,9 +107,14 @@ describe("with a made-up kit", { skip }, () => {
 				versions[`${how}-${when}.sh`] = next.split(line).join(`\t${stop}\n${line}`);
 			}
 		}
-		const link = "\t# The link, only when it leads to a version of ours.\n";
-		assert.equal(SCRIPT.split(link).length, 2);
-		versions["kill-remove.sh"] = next.split(link).join(`\tkill -9 $$\n${link}`);
+		const steps = {
+			"kill-unlinked.sh": "\t# The policy before the folders: Pi Roam does not start while it names a folder that is gone.\n",
+			"kill-unguarded.sh": '\trm -rf "$BASE"/kit-v*',
+		};
+		for (const [name, step] of Object.entries(steps)) {
+			assert.equal(next.split(step).length, 2, step);
+			versions[name] = next.split(step).join(`\tkill -9 $$\n${step}`);
+		}
 		for (const [name, text] of Object.entries(versions)) writeFileSync(join(roam, "scripts", name), text);
 	});
 
@@ -183,11 +188,14 @@ describe("with a made-up kit", { skip }, () => {
 		scene(files, `
 			mkdir -p "$B/other"; echo x >"$B/other/file"; before=$(snap)
 			ends 1 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; says 'did not make'; ends 1 bash $S/mac-install.sh install <<<yes; same "$before" "$(snap)"
-			rm -r "$B"; install; echo x >"$B/mine"; before=$(snap)
+			rm -r "$B"; install; echo x >"$B/mine"; before=$(snap); K=$(echo "$B"/kit-v*/pi-light-kit)
 			ends 1 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; same "$before" "$(snap)"; rm "$B/mine"
-			ends 137 bash $S/kill-remove.sh remove <<<$'CHECKED\\nyes'; [ ! -e "$P/pi.json" ] && [ -L $LINK ] || fail 'killed elsewhere'
-			unlock; ends 1 u bash $S/mac-install.sh check; says 'leave Pi stopped and run the same command again'
-			ends 0 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; [ ! -L $LINK ] && [ -z "$(ls -A "$P")" ] || fail 'something is left'
+			mv "$K/package.json" /tmp/package.json; before=$(snap)
+			ends 1 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; says 'the guards stay'; same "$before" "$(snap)"; mv /tmp/package.json "$K/package.json"
+			ends 137 bash $S/kill-unlinked.sh remove <<<$'CHECKED\\nyes'; [ -e "$P/pi.json" ] && [ ! -L $LINK ] || fail 'killed elsewhere'
+			unlock; ends 1 u bash $S/mac-install.sh check; says 'does not lead to the installed version'
+			ends 137 bash $S/kill-unguarded.sh remove <<<$'CHECKED\\nyes'; [ ! -e "$P/pi.json" ] && [ -d "$K" ] || fail 'killed elsewhere'
+			unlock; ends 0 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; [ ! -L $LINK ] && [ -z "$(ls -A "$P")" ] || fail 'something is left'
 			u ln -s $KIT/skills $LINK; ends 1 bash $S/fail-linked.sh install <<<yes
 			ends 0 bash $S/mac-install.sh remove <<<$'CHECKED\\nyes'; same "$(readlink $LINK)" $KIT/skills; [ ! -e "$B" ] || fail 'something is left'
 			install; u ln -sfn $KIT/skills $LINK; ends 1 u bash $S/mac-install.sh check; says 'does not lead to the installed version'

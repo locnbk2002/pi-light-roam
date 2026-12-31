@@ -46,17 +46,20 @@ private: it holds your chats and sign-ins. If the vault key is in the macOS Keyc
 
 **You, only while Pi is stopped.** Data goes back only together with the version that wrote it. Pi Roam changes stored data
 for a newer version, and an older one then refuses to read it. `version.txt` beside the backup names the kit it belongs
-to: bring that version back first (part 6). Then put the name of your backup into the first line:
+to: bring that version back first (part 6), unless `check` shows that it is installed already. Then put the name of your backup into the first line:
 
 ```sh
 BACKUP="$HOME/pi-backup-NAME/pi.tgz"
 cat "$(dirname "$BACKUP")/version.txt"
 gzip -t "$BACKUP" && tar -tzf "$BACKUP" >/dev/null && ASIDE=$(mktemp -d ~/pi-data-aside-XXXXXX) &&
+  echo "The data from before goes to $ASIDE" &&
   mv "$HOME/Library/Application Support/Pi" "$ASIDE/" &&
   tar -xzf "$BACKUP" -C "$HOME/Library/Application Support" && echo "RESTORED. The data from before is in $ASIDE"
 ```
 
-It must end with **RESTORED**. Everything since the backup is then missing in Pi, and is kept in the folder it names.
+It must end with **RESTORED**. Everything since the backup is then missing in Pi, and is kept in the folder it names. If it
+does not end so, leave Pi stopped. Your data is in the folder `Pi` inside the one it named: move it back to
+`~/Library/Application Support`, after moving away an unfinished `Pi` there.
 
 ## 1. Before the first installation
 
@@ -133,8 +136,11 @@ A new version comes with a new copy of the script, tried on the laptop first. **
 | 7 | You | Open Pi. In a new session, ask for the command `true` with bash. The **result of the call** must say that every call is refused at the moment |
 | 8 | You or SSH | `waiting resume`, then the probe (part 3) with the new version number |
 
-If the script was interrupted, leave Pi stopped and run the same command again. `check` says so too. When it speaks of
-another run, it also names the command that clears this.
+**If the script was interrupted** (install, update, rollback or remove), leave Pi stopped and run `check`. When it speaks of
+another run, it also names the command that clears this. Then compare the installed version it shows:
+
+- It is the one you wanted, and there is no `NO`: the work was finished. Do not run the command again.
+- Anything else: run the same command again.
 
 ## 6. Go back to the version before
 
@@ -154,16 +160,17 @@ Pi** and restore the backup from just before the update.
 
 **Afterwards nothing checks your agents.** So nothing may be left that could go on by itself:
 
-1. Restore every archived session that had work. One you do not restore and empty now must **never** be restored while the
+1. Do step 1 of part 5, `waiting refuse`. It comes first, because a restored session goes on with its work at once.
+2. Restore every archived session that had work. One you do not restore and empty now must **never** be restored while the
    kit is gone.
-2. Do steps 1 to 3 of part 5. In every session, also **delete the messages that are still queued**.
-3. Do steps 4 and 5 of part 5, **stop Pi** and **back up**. Then:
+3. Do steps 2 and 3 of part 5. In every session, also **delete the messages that are still queued**.
+4. Do steps 4 and 5 of part 5, **stop Pi** and **back up**. Then:
 
    ```sh
    cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh remove
    ```
 
-4. Open Pi. Your data stays as it is.
+5. Open Pi. Your data stays as it is.
 
 ## 8. Pi does not start, new sessions do not start, or the probe fails
 

@@ -33,7 +33,8 @@ POLICY="$PI_FOLDER/pi.json"
 BASE="$PI_FOLDER/pi-light"
 MARK=.made-by-mac-install
 LOCK="$PI_FOLDER/.pi-light-lock"
-LOCK_HELP="another run of this script is at work, or one was killed. If 'pgrep -fl mac-install' shows none: sudo rmdir '$LOCK'"
+LOCK_HELP="another run of this script is at work, or one was killed. If 'pgrep -fl mac-install' shows none: sudo rmdir '$LOCK'
+     Then run check. It names the installed version: the killed run may have finished its work"
 MANAGED="/Library/Managed Preferences/com.earendil.pi.plist"
 VERSION="kit-$KIT_TAG-${KIT_COMMIT:0:8}-models-${MODELS_COMMIT:0:8}"
 HEADER="// Written by pi-light's mac-install.sh; do not edit."
@@ -325,12 +326,16 @@ remove() {
 		"This repairs nothing: once agents have worked with the kit, use rollback, or leave Pi stopped."
 	confirm_maintenance
 	confirm "Pi must be stopped, as in the guide." yes
-	# The policy first: Pi Roam does not start while it names a folder that is gone.
-	if [ "$STATE" = ours ]; then rm "$POLICY" || die "cannot delete $POLICY"; fi
-	# The link, only when it leads to a version of ours.
+	# The link first, only when it leads to a version of ours: this can still fail, and then the guards must stay.
 	if [ "$link" = "$LINK" ]; then
-		link_skills --remove --kit "${to%/skills}" || die "the policy is gone, but not $LINK. Leave Pi stopped and run remove again"
+		LINKED_TO=$to LINKED=yes
+		link_skills --remove --kit "${to%/skills}" || die "cannot remove $LINK; the guards stay"
 	fi
+	# From here on an interruption must not undo half of it.
+	trap '' INT TERM HUP
+	# The policy before the folders: Pi Roam does not start while it names a folder that is gone.
+	if [ "$STATE" = ours ]; then rm "$POLICY" || die "cannot delete $POLICY"; fi
+	LINKED=
 	rm -rf "$BASE"/kit-v* "$BASE"/.new-* && rm -f "$BASE/$MARK" && rmdir "$BASE" || die "cannot delete all of $BASE; run remove again"
 	say "" "Done. Pi Roam starts without the kit."
 }
