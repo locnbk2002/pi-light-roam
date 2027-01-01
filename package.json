@@ -22,7 +22,8 @@
       "plugins/pull-requests",
       "plugins/ask-user",
       "plugins/usage",
-      "plugins/model-fallback"
+      "plugins/model-fallback",
+      "plugins/auto-continue"
     ]
   },
   "pi": {

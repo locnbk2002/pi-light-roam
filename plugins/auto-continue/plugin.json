@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.auto-continue",
+  "version": "0.0.0",
+  "title": "Auto-continue",
+  "description": "When a usage limit stopped a session and no other model took over, it waits for the reset and then continues by itself.",
+  "icon": "timer",
+  "requires": ["pi.harness", "pi.providers", "pi.sessions", "pi.transcript"]
+}
