@@ -17,7 +17,7 @@ export async function between(
 	prototype.exec = function (command, options, context) {
 		const inherited = options?.inheritEnv === false ? {} : service;
 		const given = { ...options, env: { ...inherited, ...options?.env } };
-		if (typeof command === "string" || command[0] !== "git") return exec.call(this, command, given, context);
+		if (typeof command === "string" || !command[0]?.endsWith("/git")) return exec.call(this, command, given, context);
 		commands.push(command);
 		return exec.call(this, happens(command) ?? command, given, context);
 	};

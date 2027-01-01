@@ -1,9 +1,13 @@
 // One repository, read with Git: where it stands, its rows, a commit, the files and diffs of a span, a search. Nothing
 // is kept between calls: each works on a snapshot of its own (`snapshot.ts`).
 //
+// Git opens a file on disk a moment after it looked at it. Where that could have gone through a link an agent made
+// meanwhile, the answer is checked against the disk once more.
+//
 // Hashes and names from the page are only used once the repository knows them: a hash is looked up as a commit first,
 // and a branch's name only picks one of the refs Git listed, whose hash is then used.
 
+import { isDeepStrictEqual } from "node:util";
 import {
 	BRANCHES_MAX,
 	type ChangedFile,
@@ -49,13 +53,19 @@ function statusOf(git: Git) {
 	return git.must(["status", ...how], 8 * MB);
 }
 
+/** The most changed files whose edits are told apart. */
+const EDITED_MAX = 500;
+
 /** Where the repository stands. */
-export async function stateOf({ git, names: { mark, head, branch }, editsOf }: Snapshot): Promise<State> {
+export async function stateOf({ git, names: { mark, head, branch }, filesAt }: Snapshot): Promise<State> {
 	// A graph without this count is better than none: a work tree can be too large to look through in time.
 	const status = await statusOf(git).catch(() => undefined);
 	if (status === undefined) return { mark, head, branch, changesMark: "" };
 	const { count, fresh, conflicts, touched } = onDisk(status.text);
-	const edits = await editsOf([...new Set([...fresh, ...conflicts, ...touched])]);
+	const paths = [...new Set([...fresh, ...conflicts, ...touched])];
+	// Too many to ask: something new each time, so nothing counts as known.
+	const edits =
+		paths.length > EDITED_MAX ? Date.now() : (await filesAt(paths)).map(({ edit }) => edit).join("\n");
 	return { mark, head, branch, changes: count, changesMark: digest(`${status.text}\0\0${edits}`) };
 }
 
@@ -194,7 +204,7 @@ function diff(git: Git, how: readonly string[], ends: readonly string[], paths: 
 
 /** The files `span` changed. */
 export async function filesOf(snapshot: Snapshot, span: Span): Promise<ChangedFiles> {
-	const { git, emptyTree } = snapshot;
+	const { git, emptyTree, limited } = snapshot;
 	const { from, to, untracked } = await endsOf(snapshot, span);
 	const list = ["--raw", "--numstat", "-z"];
 	const [changed, stashed, disk] = await Promise.all([
@@ -207,10 +217,21 @@ export async function filesOf(snapshot: Snapshot, span: Span): Promise<ChangedFi
 		...(disk === undefined ? tracked : disk.of(tracked)),
 		...changedFiles(stashed?.text ?? ""),
 	].sort(byPath);
+	const shown = files.slice(0, FILES_MAX);
 	return {
-		files: files.slice(0, FILES_MAX),
+		files: limited && to === undefined ? await countedInside(snapshot, shown) : shown,
 		cut: files.length > FILES_MAX || changed.cut || stashed?.cut === true || disk?.cut === true,
 	};
+}
+
+/** `files` on disk, with lines counted only where there is still a file of the repository. */
+async function countedInside({ filesAt }: Snapshot, files: readonly ChangedFile[]): Promise<ChangedFile[]> {
+	const now = await filesAt(files.map(({ path }) => path));
+	return files.map((file, at) => {
+		if (file.status === "deleted" || now[at]!.kind === "file") return file;
+		const { additions: _additions, deletions: _deletions, ...rest } = file;
+		return rest;
+	});
 }
 
 /**
@@ -247,8 +268,8 @@ export async function patchOf(snapshot: Snapshot, span: Span, path: string, prev
 	const { git, emptyTree } = snapshot;
 	const { from, to, untracked } = await endsOf(snapshot, span);
 	const paths = previous === undefined ? [path] : [previous, path];
-	if (to === undefined && (await isUntracked(git, path))) return untrackedPatch(git, from, path);
-	let out = await diff(git, ["--unified=3"], to === undefined ? [from] : [from, to], paths, PATCH_MAX);
+	if (to === undefined) return patchOnDisk(snapshot, from, path, paths);
+	let out = await diff(git, ["--unified=3"], [from, to], paths, PATCH_MAX);
 	if (out.text === "" && untracked !== undefined)
 		out = await diff(git, ["--unified=3"], [emptyTree, untracked], paths, PATCH_MAX);
 	return wholeLines(out);
@@ -259,20 +280,23 @@ async function isUntracked(git: Git, path: string): Promise<boolean> {
 	return out.text.split("\0").includes(path);
 }
 
-/**
- * An untracked file against the one commit `from` has there, or as an added one. A folder is another repository inside
- * this one: there is nothing to show.
- */
-async function untrackedPatch(git: Git, from: string, path: string) {
-	if (path.endsWith("/")) return { text: "", cut: false };
-	const before = `${from}:${path}`;
-	if ((await git.run(["cat-file", "-t", before], KB)).text.trim() === "blob")
-		return wholeLines(await diff(git, ["--unified=3"], [before], [path], PATCH_MAX));
-	// `./`: a file may be called `-`, which would mean the input.
-	const args = ["diff", "--no-index", ...DIFF_FLAGS, "--unified=3", "--", "/dev/null", `./${path}`];
-	const out = await git.run(args, PATCH_MAX);
-	// 1 says that the two differ.
-	if (out.code > 1) throw refusal(messages.message("failed", out.error));
+/** The diff between commit `from` and the file at `path` on disk; `paths`: with the one it had before. */
+async function patchOnDisk(snapshot: Snapshot, from: string, path: string, paths: readonly string[]) {
+	const { git, filesAt } = snapshot;
+	const before = await filesAt(paths);
+	const fresh = await isUntracked(git, path);
+	// A folder is another repository inside this one: there is nothing to show.
+	if (fresh && path.endsWith("/")) return { text: "", cut: false };
+	const out = fresh
+		? await diff(await snapshot.knowing(path), ["--unified=3"], [from], [path], PATCH_MAX)
+		: await diff(git, ["--unified=3"], [from], paths, PATCH_MAX);
+	const same = (await filesAt(paths)).every((now, at) => {
+		if (now.inside && now.kind !== "symlink") return true;
+		// Of a link Git reads only where it leads, and a tracked file behind one counts as deleted: fine if it was so before.
+		const was = before[at]!;
+		return (now.inside || !fresh) && isDeepStrictEqual([now.folder, now.kind], [was.folder, was.kind]);
+	});
+	if (!same) throw refusal(messages.message("fileMoved", path));
 	return wholeLines(out);
 }
 

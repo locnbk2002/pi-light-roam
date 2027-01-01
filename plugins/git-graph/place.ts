@@ -4,13 +4,14 @@
 
 import type { Context, FolderPath } from "@earendil-works/pi-roam/v1";
 import { type ExecutionEnv, placedFolder } from "@earendil-works/pi-roam/v1/server";
-import { firstLine, Git, type Host, refusal } from "./git-run.ts";
+import { firstLine, Git, type Host, type Programs, programsFor, refusal } from "./git-run.ts";
 import { messages } from "./messages.ts";
 
 /** A repository's paths, links in them followed. */
 export type Place = {
 	/** The work tree. */
 	readonly root: FolderPath;
+	readonly programs: Programs;
 	/** What is this work tree's own, such as its HEAD. */
 	readonly own: string;
 	/** What all its work trees share, such as the branches: equal for two work trees of one repository. */
@@ -29,10 +30,12 @@ export type Place = {
 /** The repository that holds `folder`; none outside any. */
 export async function placeOf(host: Host, folder: FolderPath, context: Context): Promise<Place | undefined> {
 	const { env } = host;
+	const programs = await programsFor(host, folder, context);
 	const names = ["objects", "index", "shallow", "info/exclude", "info/attributes", "info/sparse-checkout"];
 	const paths = names.flatMap((name) => ["--git-path", name]);
 	const asked = ["--show-toplevel", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", ...paths];
-	const out = await new Git(host, folder, context).run(["rev-parse", ...asked, "--show-object-format"], 64 * 1024);
+	const git = new Git(host, { root: folder, programs }, context);
+	const out = await git.run(["rev-parse", ...asked, "--show-object-format"], 64 * 1024);
 	if (out.code !== 0) {
 		// A bare repository has no work tree: a session does not work in one.
 		if (/not a git repository|must be run in a work tree/.test(out.error)) return undefined;
@@ -52,6 +55,7 @@ export async function placeOf(host: Host, folder: FolderPath, context: Context):
 	if (!root.ok || realOwn === undefined || realShared === undefined || realObjects === undefined) return undefined;
 	return {
 		root: root.value,
+		programs,
 		own: realOwn,
 		shared: realShared,
 		objects: realObjects,
@@ -148,9 +152,17 @@ async function entriesOf(
 /** The most bytes read of a small file. */
 const SMALL_MAX = 1024 * 1024;
 
-/** The text of a file; empty when it is not there, `undefined` when it is no file, too large or not to be read. */
-export async function smallFile(env: ExecutionEnv, path: string, context: Context): Promise<string | undefined> {
-	const opened = await env.openBinaryReader(path, undefined, context);
+/**
+ * The text of a file; empty when it is not there, `undefined` when it is no file, too large or not to be read. With
+ * `noFollow` a link is no file.
+ */
+export async function smallFile(
+	env: ExecutionEnv,
+	path: string,
+	context: Context,
+	options?: { readonly noFollow: boolean },
+): Promise<string | undefined> {
+	const opened = await env.openBinaryReader(path, options, context);
 	if (!opened.ok) return opened.error.code === "not_found" ? "" : undefined;
 	try {
 		const bytes = await opened.value.read(0, SMALL_MAX + 1, context);

@@ -35,8 +35,10 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineKeep, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import {
+	foldersNow,
 	inFolders,
 	outsideFolders,
+	PlaceFoldersOf,
 	type PlaceReach,
 	placeReachNow,
 	reachablePath,
@@ -146,7 +148,7 @@ async function machineFor(asking: Asking, machine: MachineId, ctx: Ctx): Promise
 	});
 	if (host === undefined) throw refusal(messages.message("unreachable"));
 	const { env } = host;
-	const git = await hostOf(env, ctx);
+	const git = await hostOf(env, reach.kind === "read" ? reach.folders : await foldersOf(session, machine, ctx), ctx);
 	return {
 		host: git,
 		limited: reach.kind !== "use",
@@ -158,6 +160,16 @@ async function machineFor(asking: Asking, machine: MachineId, ctx: Ctx): Promise
 		},
 		repository: (folder, ctx) => repositoryAt(git, reach, folder, ctx),
 	};
+}
+
+/** The folders the session's agents work in on `machine` now. */
+async function foldersOf(session: SessionId, machine: MachineId, ctx: Ctx): Promise<readonly string[]> {
+	const place = await ctx.get(PlaceFoldersOf, { workspace: session, machine });
+	try {
+		return await foldersNow(place, ctx);
+	} finally {
+		place.release();
+	}
 }
 
 /** The repository that holds `folder`, and whether `reach` reaches all of it. */
@@ -237,8 +249,8 @@ async function repositoriesFrom(on: Machine, own: OnDisk | undefined, folder: Fo
 }
 
 /** The worktrees of the repository at `place`, wherever they are. */
-async function worktreesAt(host: Host, { root }: Place, ctx: Context): Promise<Worktree[]> {
-	const git = new Git(host, root, ctx);
+async function worktreesAt(host: Host, place: Place, ctx: Context): Promise<Worktree[]> {
+	const git = new Git(host, place, ctx);
 	const args = ["worktree", "list", "--porcelain"];
 	const out = await git.run([...args, "-z"], 1024 * 1024);
 	// Git before 2.36 has no `-z` here.

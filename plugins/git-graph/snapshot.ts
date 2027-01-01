@@ -9,8 +9,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context, reportError } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
+import { inFolders } from "@earendil-works/pi-roam/v1/server/files";
 import { LOG_FORMAT, type LogCommit, logCommits, REF_FORMAT, type Ref, refsOf } from "./git-parse.ts";
-import { Git, type Host, refusal } from "./git-run.ts";
+import { Git, type Host, refusal, TIMEOUT } from "./git-run.ts";
 import { messages } from "./messages.ts";
 import { type Place, smallFile } from "./place.ts";
 
@@ -52,9 +53,23 @@ export type Snapshot = {
 	readonly emptyTree: string;
 	/** The caller may see only commits the graph has. */
 	readonly limited: boolean;
-	/** Tells the files at `paths` apart from other edits of them. */
-	editsOf(paths: readonly string[]): Promise<string>;
+	/** What is on disk at `paths`, in their order. */
+	filesAt(paths: readonly string[]): Promise<FileOnDisk[]>;
+	/** Git that knows the file at `path`, which the repository does not, as one to be added. */
+	knowing(path: string): Promise<Git>;
 };
+
+/** What is at a path on disk, a link not followed. */
+export type FileOnDisk = {
+	/** The folder it is in, links followed, and whether that is in the repository. */
+	readonly folder: string | undefined;
+	readonly inside: boolean;
+	/** None where there is nothing. */
+	readonly kind: FileKind | undefined;
+	/** Its size and time: another edit has others. */
+	readonly edit: string;
+};
+type FileKind = "file" | "directory" | "symlink";
 
 /** What a question needs of a snapshot. */
 export type Asked = {
@@ -67,7 +82,7 @@ export type Asked = {
 
 /** Git in the repository at `place` itself, where no file on disk may be read. */
 function theirsAt(host: Host, place: Place, context: Context): Git {
-	return new Git(host, place.root, context, {
+	return new Git(host, place, context, {
 		env: {
 			GIT_DIR: place.own,
 			GIT_COMMON_DIR: place.shared,
@@ -95,11 +110,14 @@ export async function withSnapshot<T>(
 	]);
 	const all = startsOf(names, undefined);
 	const starts = chosen === undefined ? all : startsOf(names, chosen);
-	const folder = `${host.scratch}/${randomUUID()}`;
+	const scratch = await scratchOf(host, place, context);
+	const name = `snapshot-${randomUUID()}`;
+	const folder = `${scratch}/${name}`;
 	try {
 		must(await env.createDir(`${folder}/refs`, undefined, context));
 		const [exclude = "", attributes = "", sparse = ""] = texts;
 		const files: [string, string][] = [
+			[MARKER, name],
 			["config", configOf(place.format)],
 			["HEAD", `${names.head || "ref: refs/heads/none"}\n`],
 			["shallow", names.shallow],
@@ -114,34 +132,58 @@ export async function withSnapshot<T>(
 			.filter(([name, text]) => name !== "shallow" || text !== "")
 			.map(([name, text]) => env.writeFile(`${folder}/${name}`, text, context));
 		// All of them end before one that failed counts: a file still being written would bring the folder back.
-		const written = await Promise.allSettled([...writing, sweep(host, folder, context)]);
+		const written = await Promise.allSettled([...writing, sweep(host, scratch, folder, context)]);
 		for (const each of written) {
 			if (each.status === "rejected") throw each.reason;
 			if (each.value !== undefined) must(each.value);
 		}
-		const git = new Git(host, place.root, context, {
-			env: {
-				GIT_DIR: folder,
-				GIT_COMMON_DIR: folder,
-				GIT_OBJECT_DIRECTORY: place.objects,
-				GIT_WORK_TREE: place.root,
-				GIT_INDEX_FILE: place.index,
-				GIT_CONFIG_GLOBAL: "/dev/null",
-			},
-			options,
-		});
+		const ours = {
+			GIT_DIR: folder,
+			GIT_COMMON_DIR: folder,
+			GIT_OBJECT_DIRECTORY: place.objects,
+			GIT_WORK_TREE: place.root,
+			GIT_INDEX_FILE: place.index,
+			GIT_CONFIG_GLOBAL: "/dev/null",
+		};
 		return await work({
-			git,
+			git: new Git(host, place, context, { env: ours, options }),
 			names,
 			from: chosen === undefined ? "all" : "chosen",
 			empty: starts.length === 0,
 			emptyTree: createHash(place.format).update("tree 0\0").digest("hex"),
 			limited,
-			editsOf: (paths) => editsOf(env, place.root, paths, context),
+			filesAt: (paths) => filesAt(env, place.root, paths, context),
+			knowing: async (path) => {
+				const objects = `${folder}/objects`;
+				must(await env.createDir(objects, undefined, context));
+				const own = { ...ours, GIT_INDEX_FILE: `${folder}/index` };
+				// It writes an empty object for the file: not into the repository. A sparse checkout takes no file from
+				// outside its folders.
+				const adding = new Git(host, place, context, {
+					env: { ...own, GIT_OBJECT_DIRECTORY: objects },
+					options: [...options, "-c", "core.sparseCheckout=false"],
+				});
+				await adding.must(["add", "--intent-to-add", "--", path], KB);
+				return new Git(host, place, context, { env: own, options });
+			},
 		});
 	} finally {
 		await removed(host, folder);
 	}
+}
+
+/** Makes the folder `$1` for this account alone. Not through a link: what is in there is removed one day. */
+const MAKE = `umask 077
+mkdir -p "$1" && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] && chmod 700 "$1"`;
+
+/** The folder for the server's own Git folders, which no other account can look into. */
+async function scratchOf({ env, cache }: Host, { programs }: Place, context: Context): Promise<string> {
+	const scratch = `${cache}/pi-git-graph`;
+	const how = { cwd: "/", env: { PATH: programs.path }, inheritEnv: false, timeout: TIMEOUT };
+	const made = await env.exec(["/bin/sh", "-c", MAKE, "sh", scratch], how, context);
+	context.abortSignal?.throwIfAborted();
+	if (!made.ok || made.value.exitCode !== 0) throw refusal(messages.message("noScratch", scratch));
+	return scratch;
 }
 
 /** Removes `folder`, also when the page has gone meanwhile. What stays is tried again at a later question. */
@@ -150,15 +192,28 @@ async function removed({ env }: Host, folder: string): Promise<void> {
 	if (!gone.ok) reportError(`git-graph: the folder ${folder} was not removed`, gone.error, BACKGROUND_CONTEXT);
 }
 
+/** The file in each of the server's own folders that has the folder's name in it. */
+const MARKER = "pi-git-graph";
+
+/** What the server's own folders are called. */
+const OURS = /^snapshot-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 /** How much older than a new folder one is that no question still uses, in milliseconds. */
 const ABANDONED_MS = 10 * 60 * 1000;
 
-/** Removes the folders of a server that ended before it could. `folder` is new: it tells the machine's own time. */
-async function sweep(host: Host, folder: string, context: Context): Promise<undefined> {
-	const [now, all] = await Promise.all([host.env.fileInfo(folder, context), host.env.listDir(host.scratch, context)]);
+/**
+ * Removes the folders of a server that ended before it could, and nothing else that is in `scratch`. `folder` is new: it
+ * tells the machine's own time.
+ */
+async function sweep(host: Host, scratch: string, folder: string, context: Context): Promise<undefined> {
+	const { env } = host;
+	const [now, all] = await Promise.all([env.fileInfo(folder, context), env.listDir(scratch, context)]);
 	if (!now.ok || !all.ok) return;
-	for (const { path, mtimeMs } of all.value)
-		if (now.value.mtimeMs - mtimeMs > ABANDONED_MS) await removed(host, path);
+	for (const { name, path, kind, mtimeMs } of all.value) {
+		if (kind !== "directory" || !OURS.test(name) || now.value.mtimeMs - mtimeMs <= ABANDONED_MS) continue;
+		if ((await smallFile(env, `${path}/${MARKER}`, context, { noFollow: true })) === name)
+			await removed(host, path);
+	}
 }
 
 /** `hashes` as the file Git keeps branches in, below `refs/<from>`. */
@@ -241,14 +296,27 @@ function startsOf({ refs, head, stashes }: Names, chosen: readonly string[] | un
 	return [...new Set(starts)];
 }
 
-/** The most changed files whose edits are told apart. */
-const EDITED_MAX = 500;
-
-/** The sizes and times of the files at `paths`. Too many to ask: something new each time, so nothing counts as known. */
-async function editsOf(env: ExecutionEnv, root: string, paths: readonly string[], context: Context): Promise<string> {
-	if (paths.length > EDITED_MAX) return String(Date.now());
-	const infos = await inTurns(paths, (path) => env.fileInfo(`${root}/${path}`, context));
-	return infos.map((info) => (info.ok ? `${info.value.size} ${info.value.mtimeMs}` : "")).join("\n");
+/** What is on disk at `paths` of the repository in `root`. */
+async function filesAt(
+	env: ExecutionEnv,
+	root: string,
+	paths: readonly string[],
+	context: Context,
+): Promise<FileOnDisk[]> {
+	// Another repository inside this one has a slash at its end, which would follow a link.
+	const full = paths.map((path) => `${root}/${path.replace(/\/$/, "")}`);
+	const infos = await inTurns(full, (path) => env.fileInfo(path, context));
+	// Asked after the files: a folder that was a link by then still is one.
+	const parents = full.map((path) => path.slice(0, path.lastIndexOf("/")));
+	const folders = [...new Set(parents)];
+	const real = await inTurns(folders, (folder) => env.canonicalPath(folder, context));
+	const known = new Map(folders.map((folder, at) => [folder, real[at]!.ok ? real[at].value : undefined]));
+	return infos.map((info, at) => {
+		const folder = known.get(parents[at]!);
+		const inside = folder !== undefined && inFolders([root], folder);
+		if (!info.ok || !inside) return { folder, inside, kind: undefined, edit: "" };
+		return { folder, inside, kind: info.value.kind, edit: `${info.value.size} ${info.value.mtimeMs}` };
+	});
 }
 
 /** How many questions to a machine are open at once. */

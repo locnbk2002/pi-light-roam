@@ -77,7 +77,9 @@ export const messages = gitGraphPlugin.messages({
 		noFolder: (folder: string) => `${folder} is not there.`,
 		noRepository: (folder: string) => `${folder} is in no Git repository.`,
 		noCommit: "The repository has no such commit now.",
+		fileMoved: (path: string) => `${path} changed while it was read. Open it again.`,
 		noGit: "Git is not installed on this machine.",
+		noScratch: (folder: string) => `${folder} has to be a folder of your own account there, not a link.`,
 		gitTooOld: "Git 2.32 or newer is needed on this machine.",
 		oddPath: "The repository's path has a line break in it.",
 		tooSlow: (seconds: number) =>
