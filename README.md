@@ -32,6 +32,10 @@ scripts/test-pi.sh pi apply              # load your edits
 scripts/test-pi.sh pi plugin list        # any other pi-roam command
 ```
 
+Tests never use a real model: a scripted one or a small server on this machine answers. `scripts/test/no-network.mjs`, loaded
+into every Node process of a run, refuses a connection to anywhere else, so a mistake fails instead of reaching a provider.
+The slow files run several cases at a time (`AT_ONCE` in each), every case with a server or a small system of its own.
+
 In tests, load a plugin by its own folder, not by this repository: Pi Roam builds no plugin that uses a built-in plugin's
 contract from a repository whose `node_modules` hold the running Pi Roam.
 
