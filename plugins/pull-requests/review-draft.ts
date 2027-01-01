@@ -14,6 +14,8 @@ export type Draft = {
 	/** The lines with an open field. */
 	readonly writing: readonly string[];
 	readonly sending: boolean;
+	/** What may have been sent or not: nothing more is, until the person says which. */
+	readonly doubt?: { readonly ids: readonly number[]; readonly body: boolean } | undefined;
 	/** How the last sending went, and whether badly. */
 	readonly said?: { readonly text: string; readonly bad: boolean };
 };

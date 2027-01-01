@@ -2,9 +2,9 @@
 // They are about the commit that is shown, so newer changes wait while there are any.
 
 import { Button, Heading, Text, TextArea } from "@earendil-works/elanor-react";
-import { BACKGROUND_CONTEXT, isChordError } from "@earendil-works/pi-roam/v1";
+import { isChordError } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { ConfirmPopover, ErrorLine, useErrorText, useMessages, useMessageText } from "@earendil-works/pi-roam/v1/web";
+import { ConfirmPopover, ErrorLine, useAction, useErrorText, useMessages, useMessageText } from "@earendil-works/pi-roam/v1/web";
 import { useMemo, useState } from "react";
 import { COMMENTS_MAX, type Details, type File, type Files, type LineComment, type Verdict } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -40,7 +40,8 @@ export function FilesView({
 	);
 	const files = draft.files ?? newest;
 	if (files === undefined) return error === undefined ? <Note>{t("loading")}</Note> : <ErrorLine text={error} />;
-	const { comments, sending } = draft;
+	const { comments } = draft;
+	const locked = draft.sending || draft.doubt !== undefined;
 	const open = summary.state === "open" && files.head !== "";
 	const full = comments.length >= COMMENTS_MAX;
 	const edit = (to: (draft: Draft) => Draft) => change(files, to);
@@ -55,10 +56,10 @@ export function FilesView({
 					comments={comments.filter(({ path }) => path === file.path)}
 					file={file}
 					key={`${files.head} ${files.version} ${file.path}`}
-					name={`${summary.url} ${files.head} ${files.version}`}
-					edit={open && !full && !sending ? edit : undefined}
+					name={`${machine} ${summary.url} ${files.head} ${files.version}`}
+					edit={open && !full && !locked ? edit : undefined}
 					onDrop={({ id }) => edit((now) => ({ ...now, comments: now.comments.filter((each) => each.id !== id) }))}
-					sending={sending}
+					locked={locked}
 					writing={draft.writing}
 					threads={details.threads.filter(({ path, resolved }) => path === file.path && !resolved).length}
 				/>
@@ -94,7 +95,7 @@ type Commenting = {
 	readonly name: string;
 	readonly comments: readonly Kept[];
 	readonly writing: readonly string[];
-	readonly sending: boolean;
+	readonly locked: boolean;
 	/** Changes the review; missing while nothing can be added. */
 	readonly edit: Edit | undefined;
 	readonly onDrop: (comment: Kept) => void;
@@ -128,7 +129,7 @@ type Line = Exclude<Row, { readonly kind: "hunk" }>;
 /** The same line, in a row or in a comment. */
 const lineKey = ({ old, new: now }: Pick<LineComment, "old" | "new">) => `${old ?? ""}:${now ?? ""}`;
 
-function Lines({ file, name, comments, writing, sending, edit, onDrop }: Commenting) {
+function Lines({ file, name, comments, writing, locked, edit, onDrop }: Commenting) {
 	const { t } = useMessages(messages);
 	const rows = useMemo(() => rowsOf(file.patch), [file.patch]);
 	const open = (key: string) => edit?.((now) => ({ ...now, writing: [...now.writing.filter((each) => each !== key), key] }));
@@ -160,7 +161,7 @@ function Lines({ file, name, comments, writing, sending, edit, onDrop }: Comment
 				{own.map((each) => (
 					<div className={styles.pending} key={each.id}>
 						<p className={styles.body}>{each.body}</p>
-						<Button density="compact" disabled={sending} hierarchy="tertiary" onClick={() => onDrop(each)}>
+						<Button density="compact" disabled={locked} hierarchy="tertiary" onClick={() => onDrop(each)}>
 							{t("reviewDrop")}
 						</Button>
 					</div>
@@ -236,8 +237,11 @@ function Send({
 	const { t } = useMessages(messages);
 	const text = useMessageText();
 	const errorText = useErrorText();
+	// It keeps the server's object until the answer is there, also when the person leaves the session meanwhile.
+	const action = useAction(calls);
 	const [picked, setPicked] = useState<Verdict>("comment");
-	const { comments, body, sending, said } = draft;
+	const { comments, body, sending, said, doubt } = draft;
+	const locked = sending || doubt !== undefined;
 	const offered: Verdict[] = [
 		"comment",
 		...(review.offered ? (["approve"] as const) : []),
@@ -248,31 +252,45 @@ function Send({
 	const send = async () => {
 		const { head, version } = files;
 		// Another view may send it at this moment.
-		if (head === "" || now().sending) return;
+		if (head === "" || now().sending || now().doubt !== undefined) return;
 		edit(({ said: _before, ...rest }) => ({ ...rest, sending: true }));
 		const given = { head, version, verdict, body, comments: comments.map(({ id: _id, ...comment }) => comment) };
-		try {
-			// It goes on without this view: an answer nobody hears would leave open what was sent.
-			const answer = await calls.review({ machine, ref: summary.ref, login, review: given }, BACKGROUND_CONTEXT);
-			const gone = new Set(comments.slice(0, answer.comments).map(({ id }) => id));
-			const why = answer.why === undefined ? undefined : visible(text(answer.why));
-			const part = why === undefined ? t("reviewSent") : t("reviewPart", answer.comments, comments.length, why);
-			edit((rest) => ({
-				...rest,
-				sending: false,
-				// What was sent is not sent again; the rest stays to try once more.
-				comments: rest.comments.filter(({ id }) => !gone.has(id)),
-				body: answer.body && rest.body === body ? "" : rest.body,
-				said: { text: answer.unsure ? `${part} ${t("reviewUnsure")}` : part, bad: why !== undefined },
-			}));
-		} catch (error) {
-			// The server answers when the host stays silent, so a clear refusal needs no such warning.
-			const lost = !isChordError(error, "forbidden") && !isChordError(error, "invalid");
-			const words = visible(errorText(error));
-			edit((rest) => ({ ...rest, sending: false, said: { text: lost ? `${words} ${t("reviewUnsure")}` : words, bad: true } }));
-		}
+		await action.overlap(async (ctx) => {
+			try {
+				const answer = await calls.review({ machine, ref: summary.ref, login, review: given }, ctx);
+				const gone = new Set(comments.slice(0, answer.comments).map(({ id }) => id));
+				const open = comments.slice(answer.comments, answer.comments + (answer.doubt?.comments ?? 0)).map(({ id }) => id);
+				const why = answer.why === undefined ? undefined : visible(text(answer.why));
+				const part = why === undefined ? t("reviewSent") : t("reviewPart", answer.comments, comments.length, why);
+				edit((rest) => ({
+					...rest,
+					sending: false,
+					// What was sent is not sent again; the rest stays to try once more.
+					comments: rest.comments.filter(({ id }) => !gone.has(id)),
+					body: answer.body && rest.body === body ? "" : rest.body,
+					doubt: open.length > 0 || answer.doubt?.body ? { ids: open, body: answer.doubt?.body === true } : undefined,
+					said: { text: part, bad: why !== undefined },
+				}));
+			} catch (error) {
+				// The server answers when the host stays silent, so a clear refusal needs no such warning.
+				const lost = !isChordError(error, "forbidden") && !isChordError(error, "invalid");
+				const words = visible(errorText(error));
+				edit((rest) => ({
+					...rest,
+					sending: false,
+					doubt: lost && (comments.length > 0 || body !== "") ? { ids: comments.map(({ id }) => id), body: body !== "" } : undefined,
+					said: { text: words, bad: true },
+				}));
+			}
+		});
 		await onSent();
 	};
+	const settle = (there: boolean) =>
+		edit(({ doubt: open, said: _said, ...rest }) => ({
+			...rest,
+			comments: rest.comments.filter(({ id }) => !there || !open?.ids.includes(id)),
+			body: there && open?.body ? "" : rest.body,
+		}));
 	return (
 		<div className={styles.verdict} data-review={comments.length}>
 			<Heading level={3} size={5}>
@@ -281,7 +299,7 @@ function Send({
 			<Text>{t("reviewComments", comments.length)}</Text>
 			<TextArea
 				aria-label={t("reviewBody")}
-				disabled={sending}
+				disabled={locked}
 				maxLength={30_000}
 				onValueChange={(next) => edit((rest) => ({ ...rest, body: next }))}
 				placeholder={t("reviewBody")}
@@ -311,12 +329,25 @@ function Send({
 					text={t("reviewText", login, files.head.slice(0, 8))}
 					title={t("reviewSure", t(VERDICTS[verdict]))}
 					trigger={
-						<Button disabled={!something || sending} hierarchy="primary">
+						<Button disabled={!something || locked} hierarchy="primary">
 							{t("reviewSend")}
 						</Button>
 					}
 				/>
 			</div>
+			{doubt === undefined ? null : (
+				<>
+					<Text>{t("reviewDoubt", doubt.ids.length, doubt.body)}</Text>
+					<div className={styles.buttons}>
+						<Button density="compact" hierarchy="secondary" onClick={() => settle(true)}>
+							{t("reviewThere")}
+						</Button>
+						<Button density="compact" hierarchy="secondary" onClick={() => settle(false)}>
+							{t("reviewNotThere")}
+						</Button>
+					</div>
+				</>
+			)}
 			{said === undefined ? null : said.bad ? (
 				<ErrorLine text={said.text} />
 			) : (

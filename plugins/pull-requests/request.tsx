@@ -128,34 +128,34 @@ export function RequestView({
 				<FilesView calls={calls} details={details} login={login} machine={machine} onSent={refresh} />
 			) : (
 				<>
-			<Verdict act={act} busy={action.pending} details={details} key={`${head} ${login}`} />
-			{summary.state === "open" ? (
-				<Watch
-					busy={action.pending}
-					onChange={(on) => void doing((ctx) => calls.watch({ machine, ref, login, on }, ctx))}
-					watching={watching}
-				/>
-			) : null}
-			{details.cut ? <Note>{t("cut")}</Note> : null}
-			<Checks ask={ask} busy={action.pending} checks={details.checks} host={ref.host} onLog={setLog} summary={summary} />
-			<Threads act={act} ask={ask} busy={action.pending} summary={summary} threads={details.threads} />
-			{details.body.trim() === "" ? null : (
-				<details className={styles.section}>
-					<summary>{t("description")}</summary>
-					<Body cut={details.bodyCut} text={details.body} />
-				</details>
-			)}
-			<section className={styles.section}>
-				<Heading level={3} size={5}>
-					{t("comments")}
-				</Heading>
-				{details.notes.map((note) => (
-					<CommentView key={note.id} note={note} />
-				))}
-				<Write busy={action.pending} draft={summary.url} label={t("commentNew")} onSend={(body) => act({ kind: "comment", body })}>
-					{t("comment")}
-				</Write>
-			</section>
+					<Verdict act={act} busy={action.pending} details={details} key={`${head} ${login}`} />
+					{summary.state === "open" ? (
+						<Watch
+							busy={action.pending}
+							onChange={(on) => void doing((ctx) => calls.watch({ machine, ref, login, on }, ctx))}
+							watching={watching}
+						/>
+					) : null}
+					{details.cut ? <Note>{t("cut")}</Note> : null}
+					<Checks ask={ask} busy={action.pending} checks={details.checks} host={ref.host} onLog={setLog} summary={summary} />
+					<Threads act={act} ask={ask} busy={action.pending} summary={summary} threads={details.threads} />
+					{details.body.trim() === "" ? null : (
+						<details className={styles.section}>
+							<summary>{t("description")}</summary>
+							<Body cut={details.bodyCut} text={details.body} />
+						</details>
+					)}
+					<section className={styles.section}>
+						<Heading level={3} size={5}>
+							{t("comments")}
+						</Heading>
+						{details.notes.map((note) => (
+							<CommentView key={note.id} note={note} />
+						))}
+						<Write busy={action.pending} draft={summary.url} label={t("commentNew")} onSend={(body) => act({ kind: "comment", body })}>
+							{t("comment")}
+						</Write>
+					</section>
 				</>
 			)}
 		</article>
@@ -247,6 +247,8 @@ function Verdict({ details, act, busy }: { readonly details: Details; readonly a
 						) : null}
 						<ConfirmPopover
 							act={t(method)}
+							// An open question goes away when it would do something else.
+							key={`${method} ${summary.target}`}
 							onConfirm={async () => {
 								if (head !== "") await act({ kind: "merge", head, method });
 							}}

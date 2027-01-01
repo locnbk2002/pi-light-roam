@@ -322,12 +322,12 @@ export const PullRequests = pullRequestsPlugin.remote("session", {
 		files: method(obj(AT), Files),
 		/**
 		 * Sends a review. `comments` tells how many of its comments were sent, in their order, and `body` whether its text
-		 * was: GitLab takes them one by one, so `why` may have stopped it on the way. `unsure`: the host gave no answer, so
-		 * the next part may be there or not.
+		 * was: GitLab takes them one by one, so `why` may have stopped it on the way. `doubt`: the host gave no answer, so
+		 * that many of the next comments, and the text, may be there or not.
 		 */
 		review: method(
 			obj({ ...AT, login: Login, review: Review }),
-			obj({ comments: int({ min: 0 }), body: bool(), why: opt(MessageSchema), unsure: bool() }),
+			obj({ comments: int({ min: 0 }), body: bool(), why: opt(MessageSchema), doubt: opt(obj({ comments: int({ min: 0 }), body: bool() })) }),
 		),
 		/** The newest runs: of `branch`, of the default branch, or of all. `may`: the account may start and stop them. */
 		runs: method(

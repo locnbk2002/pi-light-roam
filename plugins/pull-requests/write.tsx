@@ -2,12 +2,19 @@
 
 import { Button, TextArea } from "@earendil-works/elanor-react";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { messages } from "./messages.ts";
 import styles from "./pull-requests.module.css";
 
 /** What was typed and not sent, by what it is for: a thread's field goes away when somebody resolves the thread. */
 const drafts = new Map<string, string>();
+/** Two views may show the same field: both have its one text. */
+const listeners = new Set<() => void>();
+
+function listen(changed: () => void) {
+	listeners.add(changed);
+	return () => listeners.delete(changed);
+}
 
 /** A field that opens at a press, and its button. What was typed stays until it is sent. */
 export function Write({
@@ -30,11 +37,11 @@ export function Write({
 }) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(start || drafts.has(draft));
-	const [body, setBody] = useState(drafts.get(draft) ?? "");
+	const body = useSyncExternalStore(listen, () => drafts.get(draft) ?? "");
 	const type = (text: string) => {
-		setBody(text);
 		if (text === "") drafts.delete(draft);
 		else drafts.set(draft, text);
+		for (const changed of listeners) changed();
 	};
 	const close = () => {
 		setOpen(false);

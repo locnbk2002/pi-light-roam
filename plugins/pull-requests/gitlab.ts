@@ -186,28 +186,6 @@ function fileOf(diff: Json): File {
 	};
 }
 
-/**
- * Whether the account's comment `body` is on the request at `at`, on `line` if one is given: asked when GitLab gave no
- * answer to it. `undefined`: that can't be known either.
- */
-async function isThere(api: Api, at: string, body: string, line?: LineComment): Promise<boolean | undefined> {
-	try {
-		const { rows, cut } = await pages(api, `${at}/discussions`);
-		const there = rows.some((row) => {
-			const note = record(list(row.notes)[0]);
-			const position = below(note, "position");
-			const same =
-				line === undefined
-					? note.position === undefined || note.position === null
-					: position.new_path === line.path && count(position.old_line) === line.old && count(position.new_line) === line.new;
-			return same && note.body === body && below(note, "author").username === api.account.login;
-		});
-		return there || (cut ? undefined : false);
-	} catch {
-		return undefined;
-	}
-}
-
 /** Where a line comment belongs in the changes `version`. */
 function positionOf(version: Json, { path, from, old, new: now }: LineComment): Json {
 	return {
@@ -424,37 +402,31 @@ export const gitlab: Adapter = {
 		const { rows } = comments.length === 0 ? { rows: [] } : await pages(api, `${at}/versions`);
 		const version = rows.find((row) => string(row.id) === seen && row.head_commit_sha === head);
 		if (comments.length > 0 && version === undefined) throw new HostError(409, "the commit is not in it any more");
-		let sent = 0;
-		const stopped = (failure: unknown, said: boolean, unsure: boolean) => {
-			if (sent === 0 && !said && !unsure) throw failure;
-			return { comments: sent, body: said, failure, unsure };
-		};
-		/** Writes one; what it failed with, and whether it may be there all the same. */
-		const write = async (path: string, text: Json & { readonly body: string }, line?: LineComment) => {
-			try {
-				await api.rest("POST", `${at}/${path}`, text);
-				return undefined;
-			} catch (failure) {
-				if (!leavesOpen(failure)) return { failure, unsure: false };
-				const there = await isThere(api, at, text.body, line);
-				return there === true ? undefined : { failure, unsure: there === undefined };
-			}
-		};
-		for (const comment of comments) {
-			const no = await write("discussions", { body: comment.body, position: positionOf(version!, comment) }, comment);
-			if (no !== undefined) return stopped(no.failure, false, no.unsure);
-			sent++;
-		}
 		const said = body.trim() !== "";
-		const no = said ? await write("notes", { body }) : undefined;
-		if (no !== undefined) return stopped(no.failure, false, no.unsure);
-		try {
-			// Once more does no harm, so an open end needs no care.
-			if (verdict === "approve") await api.rest("POST", `${at}/approve`, { sha: head });
-		} catch (failure) {
-			return stopped(failure, said, false);
+		const position = (comment: LineComment) => ({ body: comment.body, position: positionOf(version!, comment) });
+		const writes = [
+			...comments.map((comment) => ({ path: "discussions", text: position(comment) as Json, comments: 1, body: false })),
+			...(said ? [{ path: "notes", text: { body }, comments: 0, body: true }] : []),
+			...(verdict === "approve" ? [{ path: "approve", text: { sha: head }, comments: 0, body: false }] : []),
+		];
+		const sent = { comments: 0, body: false };
+		for (const { path, text, ...one } of writes) {
+			let out = false;
+			try {
+				// Somebody may sign in as another one between two of them.
+				await api.same();
+				out = true;
+				await api.rest("POST", `${at}/${path}`, text);
+			} catch (failure) {
+				// Looking for it now would prove nothing: GitLab may still be writing it.
+				const doubt = out && leavesOpen(failure) ? one : { comments: 0, body: false };
+				if (sent.comments + doubt.comments === 0 && !sent.body && !doubt.body) throw failure;
+				return { ...sent, doubt, failure };
+			}
+			sent.comments += one.comments;
+			sent.body ||= one.body;
 		}
-		return { comments: sent, body: true };
+		return sent;
 	},
 
 	runs: async (api, repo, of) => {

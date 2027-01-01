@@ -369,21 +369,17 @@ class Desk {
 	/** Sends a review; `why` says what stopped it after a part was sent. */
 	async review(ref: Ref & On & { readonly login: string }, review: Review, ctx: Ctx) {
 		const answer = await this.write(ref, ctx, (adapter, api) => adapter.review(api, ref, review));
-		const { failure, unsure = false, ...sent } = answer;
-		return { ...sent, unsure, ...(failure === undefined ? {} : { why: wordsOf(told(failure, ref)) }) };
+		const { failure, ...sent } = answer;
+		return { ...sent, ...(failure === undefined ? {} : { why: wordsOf(told(failure, ref)) }) };
 	}
 
-	/**
-	 * As `as`, for what changes something: `glab` has one account for a host and can't be told which, so it is asked who it
-	 * is now. What was known of it may be minutes old.
-	 */
+	/** As `as`, for what changes something: what was known of the sign-in may be minutes old. */
 	async write<T>(on: On & { readonly login: string }, ctx: Ctx, work: (adapter: Adapter, api: Api) => Promise<T>): Promise<T> {
 		return this.as(on, ctx, async (adapter, api) => {
-			const { provider, host, login } = api.account;
-			if (provider === "gitlab" && record(await api.rest("GET", "user")).username !== login) {
+			await api.same().catch((error: unknown) => {
 				signedIn.forget(this.#id);
-				throw refusal(messages.message("otherAccount", host, login));
-			}
+				throw error;
+			});
 			return work(adapter, api);
 		});
 	}

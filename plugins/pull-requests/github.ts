@@ -389,7 +389,7 @@ export const github: Adapter = {
 			await api.rest("POST", `repos/${repo}/pulls/${number}/reviews`, review);
 		} catch (failure) {
 			if (!leavesOpen(failure)) throw failure;
-			return { comments: 0, body: false, failure, unsure: true };
+			return { comments: 0, body: false, doubt: { comments: comments.length, body: body.trim() !== "" }, failure };
 		}
 		return { comments: comments.length, body: true };
 	},
