@@ -118,6 +118,26 @@ top=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null) && one "$top"
 find "$here" -maxdepth $depth \\( "$@" \\) -prune -o -name .git -print -prune 2>/dev/null |
 	head -n "$most" | while IFS= read -r found; do one "\${found%/.git}"; done`;
 
+/** What a request comes in: Linux takes no more than 128 KiB in one variable. A character is 3 bytes at most. */
+const PARTS = Array.from({ length: 16 }, (_each, at) => `PI_REQUEST_${at}`);
+const PART_MAX = 40_000;
+/** The most bytes of one request: all variables together have a limit too. */
+export const REQUEST_MAX = 500_000;
+
+/** `request`, no longer than `REQUEST_MAX`, in the variables of `PARTS`. */
+export function inParts(request: string): Record<string, string> {
+	const parts: Record<string, string> = {};
+	let from = 0;
+	for (const name of PARTS) {
+		let to = Math.min(from + PART_MAX, request.length);
+		// Both halves of a character stay together.
+		if (to < request.length && /[\uD800-\uDBFF]/.test(request[to - 1]!)) to--;
+		parts[name] = request.slice(from, to);
+		from = to;
+	}
+	return parts;
+}
+
 /** The code `SEND` ends with when the account is not signed in. */
 export const NO_ACCOUNT = 90;
 
@@ -126,9 +146,9 @@ export const NO_ACCOUNT = 90;
  * it never reaches the server; and the request comes in the environment, because every account of the machine could read
  * a command's arguments. With `PI_MOST` only that many bytes of the answer's end leave the machine.
  */
-const SEND = `request=$PI_REQUEST
+const SEND = `request=${PARTS.map((name) => `$${name}`).join("")}
 most=$PI_MOST
-unset PI_REQUEST PI_MOST
+unset ${PARTS.join(" ")} PI_MOST
 program=$1
 host=$2
 account=$3
@@ -234,7 +254,7 @@ export class Machine {
 		most = 0,
 	): Promise<Output> {
 		const command = ["/bin/sh", "-c", SEND, "sh", this.#path(program), at.host, at.account, ...args];
-		return this.#away(command, { PI_REQUEST: request, PI_MOST: String(most) }, context);
+		return this.#away(command, { ...inParts(request), PI_MOST: String(most) }, context);
 	}
 
 	#away(command: readonly string[], more: Readonly<Record<string, string>>, context: Context): Promise<Output> {

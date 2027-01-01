@@ -2,24 +2,22 @@
 // They are about the commit that is shown, so newer changes wait while there are any.
 
 import { Button, Heading, Text, TextArea } from "@earendil-works/elanor-react";
+import { BACKGROUND_CONTEXT, isChordError } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { ConfirmPopover, ErrorLine, useAction, useMessages, useMessageText } from "@earendil-works/pi-roam/v1/web";
+import { ConfirmPopover, ErrorLine, useErrorText, useMessages, useMessageText } from "@earendil-works/pi-roam/v1/web";
 import { useMemo, useState } from "react";
 import { COMMENTS_MAX, type Details, type File, type Files, type LineComment, type Verdict } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { type Calls, Note } from "./parts.tsx";
 import { type Row, rowsOf } from "./patch.ts";
 import styles from "./pull-requests.module.css";
+import { type Draft, type Kept, nextId, useDraft } from "./review-draft.ts";
 import { Said, visible } from "./said.tsx";
 import { usePolling } from "./use-polling.ts";
 import { Write } from "./write.tsx";
 
 /** The changes of a commit stay as they are: a new one is a new question. */
 const FILES_MS = 15 * 60_000;
-
-/** A review that is not sent, by its pull request's address, with the changes it is about. */
-type Draft = { readonly files: Files; readonly comments: readonly LineComment[]; readonly body: string };
-const reviews = new Map<string, Draft>();
 
 export function FilesView({
 	calls,
@@ -36,37 +34,32 @@ export function FilesView({
 }) {
 	const { t } = useMessages(messages);
 	const { summary } = details;
-	const [draft, setDraft] = useState(reviews.get(summary.url));
-	const keep = (next: Draft | undefined) => {
-		const empty = next === undefined || (next.comments.length === 0 && next.body === "");
-		if (empty) reviews.delete(summary.url);
-		else reviews.set(summary.url, next);
-		setDraft(empty ? undefined : next);
-	};
+	const { draft, change, now } = useDraft(`${machine} ${summary.url}`);
 	const { value: newest, error } = usePolling(summary.url, details.head, FILES_MS, (ctx) =>
 		calls.files({ machine, ref: summary.ref }, ctx),
 	);
-	const files = draft?.files ?? newest;
+	const files = draft.files ?? newest;
 	if (files === undefined) return error === undefined ? <Note>{t("loading")}</Note> : <ErrorLine text={error} />;
-	const { comments, body } = draft ?? { comments: [], body: "" };
+	const { comments, sending } = draft;
 	const open = summary.state === "open" && files.head !== "";
 	const full = comments.length >= COMMENTS_MAX;
-	const add = (comment: LineComment) => keep({ files, body, comments: [...comments, comment] });
-	const drop = (comment: LineComment) => keep({ files, body, comments: comments.filter((each) => each !== comment) });
+	const edit = (to: (draft: Draft) => Draft) => change(files, to);
 	return (
 		<section className={styles.section} data-changed-files={files.files.length}>
 			<ErrorLine text={error} />
-			{draft !== undefined && details.head !== "" && files.head !== details.head ? <Note>{t("filesOlder")}</Note> : null}
+			{draft.files !== undefined && details.head !== "" && files.head !== details.head ? <Note>{t("filesOlder")}</Note> : null}
 			<Note>{t("filesCount", files.files.length, files.head.slice(0, 8))}</Note>
 			{open ? <Note>{t("filesHint")}</Note> : null}
 			{files.files.map((file) => (
 				<FileView
 					comments={comments.filter(({ path }) => path === file.path)}
 					file={file}
-					key={file.path}
-					name={summary.url}
-					onAdd={open && !full ? add : undefined}
-					onDrop={drop}
+					key={`${files.head} ${files.version} ${file.path}`}
+					name={`${summary.url} ${files.head} ${files.version}`}
+					edit={open && !full && !sending ? edit : undefined}
+					onDrop={({ id }) => edit((now) => ({ ...now, comments: now.comments.filter((each) => each.id !== id) }))}
+					sending={sending}
+					writing={draft.writing}
 					threads={details.threads.filter(({ path, resolved }) => path === file.path && !resolved).length}
 				/>
 			))}
@@ -76,10 +69,13 @@ export function FilesView({
 				<Send
 					calls={calls}
 					details={details}
-					draft={{ files, comments, body }}
-					keep={keep}
+					draft={draft}
+					edit={edit}
+					files={files}
+					key={summary.url}
 					login={login}
 					machine={machine}
+					now={now}
 					onSent={onSent}
 				/>
 			) : null}
@@ -90,23 +86,28 @@ export function FilesView({
 const SIGNS = { same: " ", add: "+", remove: "-" } as const;
 const FILE_STATES = { added: "fileAdded", removed: "fileRemoved", renamed: "fileRenamed", modified: "fileModified" } as const;
 
+type Edit = (to: (draft: Draft) => Draft) => void;
+
+type Commenting = {
+	readonly file: File;
+	/** What the fields' texts are kept by: the pull request and its commit. */
+	readonly name: string;
+	readonly comments: readonly Kept[];
+	readonly writing: readonly string[];
+	readonly sending: boolean;
+	/** Changes the review; missing while nothing can be added. */
+	readonly edit: Edit | undefined;
+	readonly onDrop: (comment: Kept) => void;
+};
+
 function FileView({
 	file,
-	name,
 	comments,
 	threads,
-	onAdd,
-	onDrop,
-}: {
-	readonly file: File;
-	readonly name: string;
-	readonly comments: readonly LineComment[];
-	readonly threads: number;
-	readonly onAdd: ((comment: LineComment) => void) | undefined;
-	readonly onDrop: (comment: LineComment) => void;
-}) {
+	...rest
+}: Commenting & { readonly threads: number }) {
 	const { t } = useMessages(messages);
-	const [open, setOpen] = useState(comments.length > 0);
+	const [open, setOpen] = useState(comments.length > 0 || rest.writing.some((each) => each.startsWith(`${file.path}\n`)));
 	return (
 		<details className={styles.file} onToggle={(event) => setOpen(event.currentTarget.open)} open={open}>
 			<summary>
@@ -117,7 +118,7 @@ function FileView({
 					{comments.length === 0 ? "" : ` · ${t("reviewComments", comments.length)}`}
 				</span>
 			</summary>
-			{open ? <Lines comments={comments} file={file} name={name} onAdd={onAdd} onDrop={onDrop} /> : null}
+			{open ? <Lines comments={comments} file={file} {...rest} /> : null}
 		</details>
 	);
 }
@@ -127,37 +128,26 @@ type Line = Exclude<Row, { readonly kind: "hunk" }>;
 /** The same line, in a row or in a comment. */
 const lineKey = ({ old, new: now }: Pick<LineComment, "old" | "new">) => `${old ?? ""}:${now ?? ""}`;
 
-function Lines({
-	file,
-	name,
-	comments,
-	onAdd,
-	onDrop,
-}: {
-	readonly file: File;
-	readonly name: string;
-	readonly comments: readonly LineComment[];
-	readonly onAdd: ((comment: LineComment) => void) | undefined;
-	readonly onDrop: (comment: LineComment) => void;
-}) {
+function Lines({ file, name, comments, writing, sending, edit, onDrop }: Commenting) {
 	const { t } = useMessages(messages);
 	const rows = useMemo(() => rowsOf(file.patch), [file.patch]);
-	const [writing, setWriting] = useState<string>();
+	const open = (key: string) => edit?.((now) => ({ ...now, writing: [...now.writing.filter((each) => each !== key), key] }));
 	if (rows.length === 0) return <Note>{t("fileNoText")}</Note>;
 	const line = (row: Line) => {
 		const key = lineKey(row);
 		const own = comments.filter((each) => lineKey(each) === key);
+		const field = `${file.path}\n${key}`;
 		const number = row.new ?? row.old ?? 0;
 		return (
 			<div key={key}>
 				<div className={styles.line} data-line={row.kind}>
-					{onAdd === undefined ? (
+					{edit === undefined ? (
 						<span className={styles.number}>{number}</span>
 					) : (
 						<button
 							aria-label={t("lineComment", number)}
 							className={styles.number}
-							onClick={() => setWriting(key)}
+							onClick={() => open(field)}
 							title={t("lineComment", number)}
 							type="button"
 						>
@@ -167,30 +157,31 @@ function Lines({
 					<span aria-hidden="true">{SIGNS[row.kind]}</span>
 					<code>{visible(row.text)}</code>
 				</div>
-				{own.map((each, at) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: two may say the same.
-					<div className={styles.pending} key={at}>
+				{own.map((each) => (
+					<div className={styles.pending} key={each.id}>
 						<p className={styles.body}>{each.body}</p>
-						<Button density="compact" hierarchy="tertiary" onClick={() => onDrop(each)}>
+						<Button density="compact" disabled={sending} hierarchy="tertiary" onClick={() => onDrop(each)}>
 							{t("reviewDrop")}
 						</Button>
 					</div>
 				))}
-				{writing === key && onAdd !== undefined ? (
+				{writing.includes(field) && edit !== undefined ? (
 					<div className={styles.pending}>
 						<Write
 							busy={false}
 							draft={`${name} ${file.path} ${key}`}
 							label={t("lineComment", number)}
-							onClose={() => setWriting(undefined)}
+							onClose={() => edit((now) => ({ ...now, writing: now.writing.filter((each) => each !== field) }))}
 							onSend={async (body) => {
-								onAdd({
+								const comment = {
+									id: nextId(),
 									path: file.path,
 									...(file.from === undefined ? {} : { from: file.from }),
 									...(row.old === undefined ? {} : { old: row.old }),
 									...(row.new === undefined ? {} : { new: row.new }),
 									body,
-								});
+								};
+								edit((now) => ({ ...now, comments: [...now.comments, comment] }));
 								return true;
 							}}
 							start
@@ -225,24 +216,28 @@ function Send({
 	machine,
 	details: { summary, review },
 	login,
+	files,
 	draft,
-	keep,
+	edit,
+	now,
 	onSent,
 }: {
 	readonly calls: Calls;
 	readonly machine: MachineId;
 	readonly details: Details;
 	readonly login: string;
+	readonly files: Files;
 	readonly draft: Draft;
-	readonly keep: (draft: Draft | undefined) => void;
+	readonly edit: Edit;
+	/** The draft as it is when asked. */
+	readonly now: () => Draft;
 	readonly onSent: () => Promise<void>;
 }) {
 	const { t } = useMessages(messages);
 	const text = useMessageText();
-	const action = useAction();
+	const errorText = useErrorText();
 	const [picked, setPicked] = useState<Verdict>("comment");
-	const [sent, setSent] = useState<string>();
-	const { files, comments, body } = draft;
+	const { comments, body, sending, said } = draft;
 	const offered: Verdict[] = [
 		"comment",
 		...(review.offered ? (["approve"] as const) : []),
@@ -251,16 +246,30 @@ function Send({
 	const verdict = offered.includes(picked) ? picked : "comment";
 	const something = body.trim() !== "" || (verdict !== "changes" && comments.length > 0) || verdict === "approve";
 	const send = async () => {
-		const { head } = files;
-		if (head === "") return;
-		setSent(undefined);
-		const given = { head, verdict, body, comments: [...comments] };
-		const done = await action.run((ctx) => calls.review({ machine, ref: summary.ref, login, review: given }, ctx));
-		if (done.kind === "done") {
-			const { comments: count, body: said, why } = done.value;
-			// What was sent is not sent again; the rest stays to try once more.
-			keep({ files, comments: comments.slice(count), body: said ? "" : body });
-			setSent(why === undefined ? t("reviewSent") : t("reviewPart", count, comments.length, visible(text(why))));
+		const { head, version } = files;
+		// Another view may send it at this moment.
+		if (head === "" || now().sending) return;
+		edit(({ said: _before, ...rest }) => ({ ...rest, sending: true }));
+		const given = { head, version, verdict, body, comments: comments.map(({ id: _id, ...comment }) => comment) };
+		try {
+			// It goes on without this view: an answer nobody hears would leave open what was sent.
+			const answer = await calls.review({ machine, ref: summary.ref, login, review: given }, BACKGROUND_CONTEXT);
+			const gone = new Set(comments.slice(0, answer.comments).map(({ id }) => id));
+			const why = answer.why === undefined ? undefined : visible(text(answer.why));
+			const part = why === undefined ? t("reviewSent") : t("reviewPart", answer.comments, comments.length, why);
+			edit((rest) => ({
+				...rest,
+				sending: false,
+				// What was sent is not sent again; the rest stays to try once more.
+				comments: rest.comments.filter(({ id }) => !gone.has(id)),
+				body: answer.body && rest.body === body ? "" : rest.body,
+				said: { text: answer.unsure ? `${part} ${t("reviewUnsure")}` : part, bad: why !== undefined },
+			}));
+		} catch (error) {
+			// The server answers when the host stays silent, so a clear refusal needs no such warning.
+			const lost = !isChordError(error, "forbidden") && !isChordError(error, "invalid");
+			const words = visible(errorText(error));
+			edit((rest) => ({ ...rest, sending: false, said: { text: lost ? `${words} ${t("reviewUnsure")}` : words, bad: true } }));
 		}
 		await onSent();
 	};
@@ -272,9 +281,9 @@ function Send({
 			<Text>{t("reviewComments", comments.length)}</Text>
 			<TextArea
 				aria-label={t("reviewBody")}
-				disabled={action.pending}
+				disabled={sending}
 				maxLength={30_000}
-				onValueChange={(next) => keep({ ...draft, body: next })}
+				onValueChange={(next) => edit((rest) => ({ ...rest, body: next }))}
 				placeholder={t("reviewBody")}
 				rows={3}
 				value={body}
@@ -296,20 +305,23 @@ function Send({
 				) : null}
 				<ConfirmPopover
 					act={t("reviewSend")}
+					// Another question once what it asks about is another one.
+					key={`${files.head} ${files.version} ${login} ${verdict} ${comments.length}`}
 					onConfirm={send}
 					text={t("reviewText", login, files.head.slice(0, 8))}
 					title={t("reviewSure", t(VERDICTS[verdict]))}
 					trigger={
-						<Button disabled={!something || action.pending} hierarchy="primary">
+						<Button disabled={!something || sending} hierarchy="primary">
 							{t("reviewSend")}
 						</Button>
 					}
 				/>
 			</div>
-			<ErrorLine text={action.error === undefined ? undefined : visible(action.error)} />
-			{sent === undefined ? null : (
+			{said === undefined ? null : said.bad ? (
+				<ErrorLine text={said.text} />
+			) : (
 				<Text className={styles.note} role="status">
-					{sent}
+					{said.text}
 				</Text>
 			)}
 		</div>

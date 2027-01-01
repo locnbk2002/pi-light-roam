@@ -2,7 +2,7 @@
 
 import { type Api, below, count, HostError, inTime, type Json, link, list, nodes, record, short, string, time } from "./api.ts";
 import type { Check, Details, File, Job, MergeMethod, Note, Ref, Run, Summary, Thread, Which } from "./contract.ts";
-import { type Adapter, within } from "./host.ts";
+import { type Adapter, leavesOpen, within } from "./host.ts";
 
 const SUMMARY = `number title url state isDraft headRefName baseRefName updatedAt author{login}
 	headRepository{nameWithOwner} repository{nameWithOwner}`;
@@ -369,12 +369,12 @@ export const github: Adapter = {
 		}
 		// The list does not say which commit it is about.
 		if ((await head()) !== before) throw new HostError(409, "new commits");
-		return { head: before, files: within(rows.map(fileOf)), cut };
+		return { head: before, version: "", files: within(rows.map(fileOf)), cut };
 	},
 
 	review: async (api, { repo, number }, { head, verdict, body, comments }) => {
 		parts(repo);
-		await api.rest("POST", `repos/${repo}/pulls/${number}/reviews`, {
+		const review = {
 			commit_id: head,
 			event: { comment: "COMMENT", approve: "APPROVE", changes: "REQUEST_CHANGES" }[verdict],
 			...(body.trim() === "" ? {} : { body }),
@@ -384,28 +384,38 @@ export const github: Adapter = {
 				// A kept line is one of the new side, as on GitHub's own page.
 				...(each.new === undefined ? { side: "LEFT", line: each.old } : { side: "RIGHT", line: each.new }),
 			})),
-		});
+		};
+		try {
+			await api.rest("POST", `repos/${repo}/pulls/${number}/reviews`, review);
+		} catch (failure) {
+			if (!leavesOpen(failure)) throw failure;
+			return { comments: 0, body: false, failure, unsure: true };
+		}
 		return { comments: comments.length, body: true };
 	},
 
 	runs: async (api, repo, of) => {
-		const may = github.rank(api, repo);
-		const branch =
-			of.kind === "branch"
-				? of.branch
-				: of.kind === "default"
-					? string(record(await api.rest("GET", `repos/${repo}`)).default_branch)
-					: "";
-		const only = branch === "" ? "" : `&branch=${encodeURIComponent(branch)}`;
-		const found = record(await api.rest("GET", `repos/${repo}/actions/runs?per_page=30${only}`));
-		return { runs: list(found.workflow_runs).map(record).map(runOf), may: (await may) >= WRITE };
+		const read = async () => {
+			const branch =
+				of.kind === "branch"
+					? of.branch
+					: of.kind === "default"
+						? string(record(await api.rest("GET", `repos/${repo}`)).default_branch)
+						: "";
+			const only = branch === "" ? "" : `&branch=${encodeURIComponent(branch)}`;
+			return record(await api.rest("GET", `repos/${repo}/actions/runs?per_page=30${only}`));
+		};
+		const [found, rank] = await Promise.all([read(), github.rank(api, repo)]);
+		return { runs: list(found.workflow_runs).map(record).map(runOf), may: rank >= WRITE };
 	},
 
 	jobs: async (api, repo, run) => {
 		parts(repo);
-		const found = record(await api.rest("GET", `repos/${repo}/actions/runs/${run}/jobs?per_page=100`));
+		const at = `repos/${repo}/actions/runs/${run}`;
+		const [own, answer] = await Promise.all([api.rest("GET", at), api.rest("GET", `${at}/jobs?per_page=100`)]);
+		const found = record(answer);
 		const jobs = list(found.jobs).map(record).map(jobOf);
-		return { jobs, cut: (count(found.total_count) ?? 0) > jobs.length };
+		return { run: runOf(record(own)), jobs, cut: (count(found.total_count) ?? 0) > jobs.length };
 	},
 
 	log: async (api, repo, job, most) => {

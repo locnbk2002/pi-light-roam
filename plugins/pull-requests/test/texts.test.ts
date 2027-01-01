@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { plainLog } from "../log.ts";
 import { rowsOf } from "../patch.ts";
+import { inParts, REQUEST_MAX } from "../run.ts";
 
 describe("rowsOf", () => {
 	it("numbers the lines of each side, over several hunks", () => {
@@ -46,5 +47,16 @@ describe("plainLog", () => {
 		const raw =
 			"\uFEFF2027-01-01T17:27:12.1Z ##[group]Run npm test\r\n2027-01-01T17:27:13.1Z 10%\r50%\r100%\r\n2027-01-01T17:27:14.1Z ##[error]It failed\r\n";
 		assert.equal(plainLog(raw), "▸ Run npm test\n100%\nerror: It failed");
+	});
+});
+
+describe("inParts", () => {
+	it("keeps a long request whole, in parts that Linux takes", () => {
+		// A character of two halves stands at each place where a part may end.
+		for (const text of ["", "a", `a${"😀".repeat(REQUEST_MAX / 4 - 1)}`, "漢".repeat(REQUEST_MAX / 3), "x".repeat(REQUEST_MAX)]) {
+			const parts = Object.values(inParts(text)).map((part) => Buffer.from(part));
+			assert.equal(Buffer.concat(parts).toString(), text);
+			assert.ok(parts.every((part) => part.length < 128 * 1024 - 32));
+		}
 	});
 });

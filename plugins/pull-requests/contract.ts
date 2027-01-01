@@ -143,8 +143,9 @@ export const File = obj({
 });
 export type File = Static<typeof File>;
 
-/** The changes of a pull request at `head`. */
-export const Files = obj({ head: union([Hash, lit("")]), files: arr(File), cut: bool() });
+/** The changes of a pull request at `head`. `version`: GitLab's number of them, as the target moves under one commit too. */
+const Version = union([HostId, lit("")]);
+export const Files = obj({ head: union([Hash, lit("")]), version: Version, files: arr(File), cut: bool() });
 export type Files = Static<typeof Files>;
 
 export const MergeMethod = oneOf("merge", "squash", "rebase");
@@ -281,6 +282,7 @@ export type Verdict = Static<typeof Verdict>;
 /** A review of the changes at `head`. */
 export const Review = obj({
 	head: Hash,
+	version: Version,
 	verdict: Verdict,
 	body: str({ max: 30_000 }),
 	comments: arr(LineComment, { max: COMMENTS_MAX }),
@@ -320,19 +322,20 @@ export const PullRequests = pullRequestsPlugin.remote("session", {
 		files: method(obj(AT), Files),
 		/**
 		 * Sends a review. `comments` tells how many of its comments were sent, in their order, and `body` whether its text
-		 * was: GitLab takes them one by one, so `why` may have stopped it on the way.
+		 * was: GitLab takes them one by one, so `why` may have stopped it on the way. `unsure`: the host gave no answer, so
+		 * the next part may be there or not.
 		 */
 		review: method(
 			obj({ ...AT, login: Login, review: Review }),
-			obj({ comments: int({ min: 0 }), body: bool(), why: opt(MessageSchema) }),
+			obj({ comments: int({ min: 0 }), body: bool(), why: opt(MessageSchema), unsure: bool() }),
 		),
 		/** The newest runs: of `branch`, of the default branch, or of all. `may`: the account may start and stop them. */
 		runs: method(
 			obj({ ...IN, of: union([obj({ kind: lit("branch"), branch: BranchName }), obj({ kind: oneOf("default", "all") })]) }),
 			obj({ runs: arr(Run), login: str(), may: bool() }),
 		),
-		/** The jobs of a run. */
-		jobs: method(obj({ ...IN, run: HostId }), obj({ jobs: arr(Job), cut: bool() })),
+		/** A run as it is now, with its jobs. */
+		jobs: method(obj({ ...IN, run: HostId }), obj({ run: Run, jobs: arr(Job), cut: bool() })),
 		/** The end of a job's log. */
 		log: method(obj({ ...IN, job: HostId }), obj({ text: str(), cut: bool() })),
 		/** Runs again what failed, or stops what runs. */
