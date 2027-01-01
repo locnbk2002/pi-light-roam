@@ -19,7 +19,8 @@ The first of these:
 3. The judge's choice, where the list says **Automatic** or does not have the model. On a model that lacks `xhigh` it and a
    level asked for in the call become the next lower level, and never `max`.
 4. `medium`, when the judge fails, gives no readable answer or takes longer than 8 seconds in all. The subagent starts
-   anyway.
+   anyway, also when Pi Roam does not say in time which models there are. Then only the levels of this one model are asked
+   for. Without them too it starts at `off`, because Pi Roam moves a level that a model lacks up, perhaps to `max`.
 
 In the first two cases nothing is sent. The level that the agent itself wrote into the call does not count.
 
@@ -64,8 +65,10 @@ The judge takes up to 8 seconds, and a restart can come in between. Without the 
 it may end instead, also when a person had already approved it: the gate's checks do not outlast a restart. Then no
 subagent starts, and the script ends with "did not run" or "blocked", so that the agent can make the call again.
 
-A start that had already begun is never repeated. The script says that it was interrupted and may have partially run, as
-Pi Roam does without the judge. After a restart the line with the levels names only subagents whose start ended after it.
+A start that had already begun is never repeated. The script says what came of it: that the subagent is there, or that none
+was started and the agent can make the call again. Only when Pi Roam does not say which within 3 seconds, the script says
+that the start may have partially run. After a restart the line with the levels names only subagents whose start ended
+after it.
 
 ## Switch it off
 

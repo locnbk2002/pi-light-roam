@@ -1,9 +1,15 @@
 // The judge in sessions of a real Pi Roam server: which level a subagent's first request really asks for, and what the
 // agent and the person read about it.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { CHILD, JUDGE, MAIN, MODELS, spawnCode, World, type WorldOptions } from "./world.ts";
+import { fileURLToPath } from "node:url";
+import { CHILD, copyPlugin, JUDGE, MAIN, MODELS, spawnCode, STEEP, World, type WorldOptions } from "./world.ts";
+
+const HOLD = fileURLToPath(new URL("./hold-start/", import.meta.url));
 
 let world: World;
 const start = async (options?: WorldOptions) => {
@@ -12,7 +18,9 @@ const start = async (options?: WorldOptions) => {
 };
 afterEach(() => world?.close());
 
-const CUT_OFF = /interrupted by a restart and may have partially run\. It is not started again/;
+const STARTED = /interrupted by a restart, but its subagent was started and is there\. Do not start it again/;
+const NOT_STARTED = /was not started, because a restart interrupted the call\. Make the call again/;
+const started = () => world.models.agents.filter(({ model }) => model === CHILD);
 const said = (read: string) => /Thinking levels of the subagents started: ([^\n]*)/.exec(read)?.[1];
 
 it("sets the level the small model chose, and says so", async () => {
@@ -125,7 +133,49 @@ it("starts the subagent, once, when Pi Roam restarts while the judge is asked", 
 	await world.restart();
 	assert.equal(said(await running), "one: high, chosen by claude-haiku-5-5.");
 	assert.equal((await world.models.seen(CHILD)).level, "high");
-	assert.equal(world.models.agents.filter(({ model }) => model === CHILD).length, 1);
+	assert.equal(started().length, 1);
+});
+
+// One whose level stays, and one whose level changes, which makes a new call.
+for (const thinking of ["high", "medium"] as const) {
+	for (const hold of ["hold", "hold made"]) {
+		it(`says that nothing started when a restart cuts off a start at ${thinking} at "${hold}"`, async () => {
+			const plugins = async (folder: string) => {
+				await copyPlugin(HOLD, join(folder, "a-hold"));
+				await copyPlugin(JUDGE, join(folder, "z-judge"));
+				return [join(folder, "a-hold"), join(folder, "z-judge")];
+			};
+			const session = await start({ plugins });
+			world.models.judge(() => '{"level":"high"}');
+			const model = await world.choice(CHILD, thinking);
+			const file = join(await world.newFolder("held"), "held");
+			const running = world.run(session, spawnCode({ name: "one", task: `Work as one.\n${hold}: ${file}`, model }));
+			while (!existsSync(file)) await sleep(20);
+			await world.restart();
+			assert.match(await running, NOT_STARTED);
+			const names = "return 'there: ' + (await tools.pi__subagents__tools__list({ archived: true })).agents.length;";
+			assert.match(await world.run(session, names), /there: 0/);
+			assert.equal(started().length, 0);
+			// Making the call again is right: the name is free.
+			assert.equal((await world.spawn(session, "one", { model })).first.level, "high");
+			assert.equal(started().length, 1);
+		});
+	}
+}
+
+it("never leads to max when an account does not say in time what it offers", async () => {
+	const session = await start({ providers: { agents: [MAIN, CHILD, STEEP] } });
+	const model = await world.choice(STEEP, "low");
+	// A run waits for the accounts there are, so the slow one comes when this one is under way.
+	const file = join(await world.newFolder("slow"), "go");
+	const wait = `touch ${file}.ready; until [ -e ${file} ]; do sleep 0.05; done`;
+	const code = `await tools.bash({ command: "${wait}" }); ${spawnCode({ name: "one", task: "Work as one.", model })}`;
+	const running = world.run(session, code);
+	while (!existsSync(`${file}.ready`)) await sleep(20);
+	await world.slowAccount(session);
+	await writeFile(file, "");
+	assert.equal((await world.models.seen(STEEP)).level, "low");
+	assert.match(said(await running)!, /^one: low \(the model has no medium\), because Pi Roam did not say in time/);
 });
 
 it("starts no second subagent when a restart cuts off one that has begun, and says so", async () => {
@@ -136,11 +186,10 @@ it("starts no second subagent when a restart cuts off one that has begun, and sa
 	const running = world.run(session, code);
 	await world.models.seen(CHILD);
 	await world.restart();
-	assert.match(await running, CUT_OFF);
+	assert.match(await running, STARTED);
 	answered.resolve();
 	assert.equal(world.models.judged.length, 1);
-	const names = "return (await tools.pi__subagents__tools__list({ archived: true })).agents.map(({ name }) => name).join();";
-	assert.match(await world.run(session, names), /\bone\b/);
+	assert.match(await world.run(session, 'return await tools.pi__subagents__tools__answer({ name: "one" });'), /"state":/);
 });
 
 it("counts what the judge cost, also when the start is stopped before it is done", async () => {

@@ -20,7 +20,7 @@ import {
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ControlPlugins } from "@earendil-works/pi-roam/v1/control";
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
-import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { type ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionSpend, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner as machineOwner, type PagePerson, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
@@ -44,6 +44,9 @@ export const hasKit = await stat(join(KIT, "plugin.json")).then(() => true, () =
 /** Models of the agents' provider: the main agent's and the subagents'. */
 export const MAIN = "main-test";
 export const CHILD = "child-test";
+/** One with no level between low and max. */
+export const STEEP = "steep-test";
+const STEEP_LEVELS = { minimal: null, low: "low", medium: null, high: null, max: "max" };
 
 export type WorldOptions = {
 	/** The plugins under test; a function puts them into the empty folder it gets. */
@@ -151,6 +154,15 @@ export class World {
 		});
 	}
 
+	/** Adds an account that is slow to say what it offers, and waits until the session's list of models is incomplete for it. */
+	async slowAccount(session: SessionId): Promise<void> {
+		await this.account("Slow", ["late"]);
+		await this.asServer(async (ctx) => {
+			const models = await ctx.get(SessionModels, { workspace: session as string as WorkspaceId, agents: "own" });
+			await until(models.complete, (complete) => !complete, withAbortSignal(AbortSignal.timeout(5000), ctx));
+		});
+	}
+
 	/** Writes a file of the Pi's own config folder, which it follows. */
 	write(file: string, value: object): Promise<void> {
 		return writeFile(join(this.#dataDir, file), JSON.stringify(value), { mode: 0o600 });
@@ -171,7 +183,7 @@ export class World {
 	}
 
 	#provider(models: readonly string[]) {
-		const served = models.map((id) => ({ id, reasoning: true, thinkingLevelMap: { xhigh: "xhigh" } }));
+		const served = models.map((id) => ({ id, reasoning: true, thinkingLevelMap: id === STEEP ? STEEP_LEVELS : { xhigh: "xhigh" } }));
 		return { baseUrl: this.models.url, api: "openai-completions", apiKey: "none", models: served };
 	}
 

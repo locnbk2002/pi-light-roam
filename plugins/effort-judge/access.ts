@@ -24,21 +24,23 @@ import {
 	withTicks,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
+import { conversationKey, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import { type ModelId, ModelProvider, type ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import {
 	type Api,
 	type AssistantMessage,
 	chord,
 	type ConversationId,
+	getSupportedThinkingLevels,
 	mergeHeaders,
 	type Model,
 	normalizeContext,
 	recordUsage,
+	type TaskId,
 	type ToolExecutionApi,
 	type Usage,
 } from "@earendil-works/pi-roam/v1/worker";
-import { HeldThings, type InterfaceHeld, SessionHarness, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { HeldThings, type InterfaceHeld, SessionHarness, SessionSettings, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ModelProviderCode } from "@earendil-works/pi-roam/v1/worker/providers";
 import { type Candidate, failureOf } from "./judge.ts";
 import type { ModelList, ModelName, Rows } from "./level.ts";
@@ -57,11 +59,18 @@ type ListRef = {
 /** One short JSON object, with some room for its form. */
 const MAX_TOKENS = 128;
 
+/** What Pi Roam makes first for a subagent: its conversation, and the task that holds it. */
+export type Made = { readonly conversation: ConversationId; readonly anchor: TaskId };
+
 export type JudgeAccess = {
 	/** The nearest model list; `undefined` when there is none. Rejects when there is one and it can't be read. */
 	readonly list: (context: Context) => Promise<ModelList | undefined>;
 	/** The models the session's agents may use, by provider. */
 	readonly rows: (context: Context) => Promise<Rows>;
+	/** The levels one of these models runs at, also while another account does not say what it offers. */
+	readonly levels: (name: ModelName, api: Pick<ToolExecutionApi, "models">, context: Context) => Promise<readonly ThinkingLevel[]>;
+	/** Whether Pi Roam registered what it made as a subagent, archived or not. What it did not is ended and never runs. */
+	readonly registered: (made: Made, context: Context) => Promise<boolean>;
 	/** A model as a judge for a call of `api`'s conversation, which its answers' cost is added to. */
 	readonly candidate: (name: ModelName, api: Pick<ToolExecutionApi, "models" | "conversationId">, context: Context) => Candidate;
 };
@@ -71,6 +80,7 @@ export function judgeAccess(self: StoreSelf<PiRoamPrincipal>): JudgeAccess {
 	const code = self.registry(ModelProviderCode);
 	const held = self.registry(HeldThings);
 	const harness = self.registry(SessionHarness);
+	const settings = self.registry(SessionSettings);
 	let providers: readonly InterfaceHeld<typeof ModelProvider>[] = [];
 	let workspace: WorkspaceId | undefined;
 	thingHarness(self, ModelProvider, (things, { here }) => {
@@ -86,19 +96,24 @@ export function judgeAccess(self: StoreSelf<PiRoamPrincipal>): JudgeAccess {
 		return models;
 	};
 
+	/** A model as its provider defines it now, once Pi Roam lists that provider. */
+	const definitionOf = async ({ provider, model }: ModelName, context: Context): Promise<Model<Api>> =>
+		(await chord(async (ctx) => {
+			const models = await sessionModels(ctx);
+			await until(models.providers, (listed) => listed.some((id) => id === provider), ctx);
+			return models.definition({ provider: provider as ProviderId, model: model as ModelId }, ctx);
+		}, context)) as Model<Api>;
+
 	/** The way to a model: Pi Roam's own when the session runs on it, else its provider's. */
-	const requestTo = async ({ provider, model: id }: ModelName, api: Pick<ToolExecutionApi, "models">, context: Context) => {
-		const known = api.models.getModel(provider, id);
+	const requestTo = async (name: ModelName, api: Pick<ToolExecutionApi, "models">, context: Context) => {
+		const known = api.models.getModel(name.provider, name.model);
 		if (known !== undefined)
 			return (messages: Messages, options: Options) => api.models.completeSimple(known, messages, options);
-		const thing = providers.find((one) => one.thing === provider);
+		const thing = providers.find((one) => one.thing === name.provider);
 		const requests = thing === undefined ? undefined : code.value.get(thing.kind)?.value;
 		if (thing?.ref.authorize === undefined || requests === undefined) throw new Error("the provider is not held");
 		const authorize = thing.ref.authorize;
-		const defined = (await chord(
-			async (ctx) => (await sessionModels(ctx)).definition({ provider: provider as ProviderId, model: id as ModelId }, ctx),
-			context,
-		)) as Model<Api>;
+		const defined = await definitionOf(name, context);
 		const requester = await requests.load();
 		const { auth, env } = await authorize({}, context);
 		const { headers, ...rest } = defined;
@@ -147,6 +162,19 @@ export function judgeAccess(self: StoreSelf<PiRoamPrincipal>): JudgeAccess {
 				await until(models.complete, (complete) => complete, ctx);
 				return models.list({}, ctx);
 			}, context),
+
+		levels: async (name, api, context) =>
+			getSupportedThinkingLevels(api.models.getModel(name.provider, name.model) ?? (await definitionOf(name, context))),
+
+		registered: async ({ conversation, anchor }, context) => {
+			const now = await until(settings, (value) => value !== undefined, context);
+			const open = harness.value;
+			if (!now?.known || open === undefined) throw new Error("the session's subagents are not known");
+			if (now.conversations.get(conversationKey(conversation))?.name !== undefined) return true;
+			// As Pi Roam does itself with one it did not get to register: should that come late, still nothing runs.
+			await open.durable.abortTask(anchor, context);
+			return false;
+		},
 
 		candidate: (name, api, context) => ({
 			...name,

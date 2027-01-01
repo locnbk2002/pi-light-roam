@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { constant, defineFacet, invalid, keyed, method, obj, ThingId } from "@earendil-works/pi-roam/v1";
 import {
 	DEFAULT_PROMPT_CACHE,
@@ -25,6 +26,8 @@ const MODELS = ["claude-haiku-5-5", "gpt-5.6-luna", "judge-test"].map((id) => ({
 	contextWindow: 128_000,
 	maxTokens: 16_384,
 }));
+
+const LATE_MS = 10_000;
 
 const Made = providerPlugin.document("made", {
 	schema: Input,
@@ -55,14 +58,18 @@ export default defineFacet((host, self) => {
 				}, ctx),
 		};
 	});
-	host.serve(Offered, ({ thing }, object) => ({
-		rows: modelRows(
-			object,
-			object.derive([object.get(Store, {}).made.at(thing)], ([{ models }]) =>
-				MODELS.filter(({ id }) => models.includes(id)).map(modelInfo),
-			),
-		),
-	}));
+	host.serve(Offered, ({ thing }, object) => {
+		const made = object.get(Store, {}).made;
+		const offered = object.derive([made.at(thing)], ([{ models }]) =>
+			MODELS.filter(({ id }) => models.includes(id)).map(modelInfo),
+		);
+		// An account with the model "late" says only after a while what it offers, as one whose service is slow.
+		const watch: typeof offered.watch = async (context) => {
+			if ((await made.get(thing, context))?.models.includes("late")) await sleep(LATE_MS);
+			return offered.watch(context);
+		};
+		return { rows: modelRows(object, { ...offered, watch }) };
+	});
 	thingServer(host, ProviderKind, {
 		implement: ({ thing, self: object }) => {
 			const store = object.get(Store, {});

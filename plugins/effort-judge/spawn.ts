@@ -9,7 +9,8 @@
 // Choosing a level and the checks of the new call take time, and a restart of Pi Roam can come in between. So the call says
 // that it may be run again: Pi Roam then goes on with it instead of dropping the start. The start itself is marked with
 // the call just before it, and a marked one never runs a second time. A gate in front of the judge may still refuse to run
-// a call again. The result then says whether a subagent may have started.
+// a call again. The result then says what came of the start: Pi Roam first makes a conversation for the subagent, which is
+// kept with the call, and then registers it. Only a registered one ever runs.
 
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
@@ -17,6 +18,7 @@ import {
 	defineExtension,
 	type Extension,
 	hook,
+	type HookApi,
 	type NestedToolExecutionResult,
 	type TaskId,
 	type ToolDiagnostic,
@@ -25,7 +27,7 @@ import {
 	ToolTask,
 	type Wrap,
 } from "@earendil-works/pi-roam/v1/worker";
-import type { JudgeAccess } from "./access.ts";
+import type { JudgeAccess, Made } from "./access.ts";
 import { type Cooldowns, FALLBACK, JUDGE_MS, judge } from "./judge.ts";
 import { headerOf, JUDGE_ROLE, judgeModels, levelsOf, runsAt, type Saved, savedLevel, withoutMax } from "./level.ts";
 import { JUDGE_TEXT, SECTION } from "./prompt.ts";
@@ -37,20 +39,25 @@ export const SPAWN = "pi__subagents__tools__spawn";
 /** The key of the call with the chosen level; a call's id ends with its key. */
 const JUDGED = "effort-judge";
 
-/** What is kept with a call over a restart: what was decided for it, and that its start began. */
+/**
+ * What is kept with a call over a restart: what was decided for it, that its start began, and what Pi Roam made for the
+ * subagent.
+ */
 const DECIDED = "locbt.effort-judge.decided";
 const BEGUN = "locbt.effort-judge.begun";
+const MADE = "locbt.effort-judge.made";
 
-/** What is said about a start that a restart cut off once it had begun. A one-shot is archived when it is done. */
-const CUT_OFF =
+/** What is said about a start that a restart cut off, by what came of it. A one-shot is archived when it is done. */
+const NOT_STARTED = "This subagent was not started, because a restart interrupted the call. Make the call again";
+const STARTED =
+	"This call was interrupted by a restart, but its subagent was started and is there. Do not start it again: " +
+	"pi__subagents__tools__answer gives its answer";
+const UNKNOWN =
 	"Starting this subagent was interrupted by a restart and may have partially run. It is not started again: " +
 	"pi__subagents__tools__list({ archived: true }) says whether it is there";
 
 /** How long the look at the models and the model list takes at most, in milliseconds; part of the judge's time. */
 const LOOKUP_MS = 3000;
-
-/** What is said when a new call is left without the one that made it. */
-const NOT_STARTED = "This subagent was not started, because a restart ended the call that asked for it. Make the call again";
 
 /** How long a new call waits after a restart for the one that made it to run again, in milliseconds. */
 const MAKER_MS = 10_000;
@@ -124,7 +131,7 @@ export function judgeExtension({
 		if (listed.status === "rejected") return { by: "as the agent asked, because the model list could not be read" };
 		const list = listed.value;
 		const rows = offered.status === "fulfilled" ? offered.value : undefined;
-		const levels = levelsOf(name, rows);
+		let levels = levelsOf(name, rows);
 		/** Starts at the level the model really runs at, of those in `among`, so that what is said is what happens. */
 		const at = (level: ThinkingLevel, by: string, among: typeof levels = levels && withoutMax(levels)): Decision => {
 			const thinking = runsAt(level, among);
@@ -139,11 +146,14 @@ export function judgeExtension({
 		if (saved.kind === "perhaps")
 			return at(saved.level, `kept because the model list sets it for ${saved.role} and the call names no role`, levels);
 		if (saved.kind === "unknown") return { by: `as the agent asked, ${late}` };
+		levels ??= await within(lookup, context, (limited) => access.levels(name, api, limited)).catch(() => undefined);
+		context.abortSignal?.throwIfAborted();
+		// Pi Roam moves a level that the model lacks up to its next higher one. Only from the lowest it never ends at max.
+		if (levels === undefined) return at("off", "because Pi Roam did not say in time which levels the model has");
 		// Nothing to choose, so nothing is sent.
-		if (levels !== undefined && levels.length < 2) return {};
-		// Before the level asked for: a model without that one may run at its next higher one, which nobody can tell now.
-		if (rows === undefined) return at(FALLBACK, late);
+		if (levels.length < 2) return {};
 		if (requested !== undefined) return at(requested, "asked for in the call");
+		if (rows === undefined) return at(FALLBACK, late);
 
 		const candidates = judgeModels(list, rows, own).map((each) => access.candidate(each, api, context));
 		if (candidates.length === 0)
@@ -165,6 +175,38 @@ export function judgeExtension({
 			decision = { by: "as the agent asked, because the judge failed" };
 		}
 		return api.memo<Decision>(DECIDED, decision, context);
+	};
+
+	/** What is said about a start that began in a run of `call` which a restart cut off. */
+	const cutOff = async (call: Pick<HookApi, "memo">, context: Context): Promise<string> => {
+		const made = await call.memo<Made>(MADE, context);
+		// Pi Roam makes the conversation before it registers the subagent, and the mark is set in between.
+		if (made === undefined) return NOT_STARTED;
+		try {
+			return (await within(LOOKUP_MS, context, (limited) => access.registered(made, limited))) ? STARTED : NOT_STARTED;
+		} catch {
+			context.abortSignal?.throwIfAborted();
+			return UNKNOWN;
+		}
+	};
+
+	/**
+	 * Starts the subagent, unless an earlier run began to: that one may have started it before a restart cut it off. What is
+	 * kept about that is kept with `first`, the call that the agent made, and refused when that one has ended.
+	 */
+	const startOnce = async (tool: SpawnTool, args: SpawnArgs, api: ToolExecutionApi, context: Context, first: ToolExecutionApi) => {
+		const run = crypto.randomUUID();
+		if ((await first.memo(BEGUN, run, context)) !== run) throw new Error(await cutOff(first, context));
+		const commit: ToolExecutionApi["commit"] = async (change, committing, options) => {
+			const result = await api.commit(change, committing, options);
+			const { conversation, anchor } = (result ?? {}) as Partial<Made>;
+			// The one commit of the start that makes something. Others only read.
+			if (conversation !== undefined && anchor !== undefined) await first.memo<Made>(MADE, { conversation, anchor }, committing);
+			return result;
+		};
+		// Not a copy: Pi Roam reads some members anew at each use, such as the models.
+		const watched = new Proxy(api, { get: (target, key) => (key === "commit" ? commit : Reflect.get(target, key)) });
+		return tool.execute(args, watched, context);
 	};
 
 	const wrap = (tool: SpawnTool): SpawnTool => ({
@@ -203,7 +245,7 @@ export function judgeExtension({
 					// Refused before it came to the judge again: whoever refused it does not know that the start had begun.
 					const refused = !reached.delete(api.taskId) && result.diagnostics?.some(({ code }) => code === "tool_error");
 					if (call.name === SPAWN && refused && (await api.memo(BEGUN, context)) !== undefined)
-						return { ...result, diagnostics: [{ severity: "error", code: "interrupted", message: CUT_OFF }] };
+						return { ...result, diagnostics: [{ severity: "error", code: "interrupted", message: await cutOff(api, context) }] };
 					const line = said.get(api.taskId);
 					said.delete(api.taskId);
 					if (call.parent !== undefined) {
@@ -228,16 +270,6 @@ const noteOf = (code: string, lines: readonly string[]): ToolDiagnostic => ({
 	code,
 	message: `Thinking levels of the subagents started: ${lines.join("; ")}.`,
 });
-
-/**
- * Starts the subagent, unless an earlier run began to: that one may have started it before a restart cut it off, and nobody
- * can tell. The mark is kept with `marked`, the call that the agent made, and refused when that one has ended.
- */
-async function startOnce(tool: SpawnTool, args: SpawnArgs, api: ToolExecutionApi, context: Context, marked: ToolExecutionApi) {
-	const run = crypto.randomUUID();
-	if ((await marked.memo(BEGUN, run, context)) !== run) throw new Error(CUT_OFF);
-	return tool.execute(args, api, context);
-}
 
 /** The result of the call with the chosen level as this call's own. */
 function resultOf({

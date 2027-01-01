@@ -143,7 +143,7 @@ for (const name of ["a-judge", "z-judge"]) {
 		// The gate lets a checked call run once. Behind the judge it refuses to run the first call again after a restart; in
 		// front of it only the new call is left to run, which is checked from the start.
 		const outside = name === "z-judge";
-		it("never says that a start may have begun when a restart comes before the second answer", async () => {
+		it("never says that a subagent is there when a restart comes before the second answer", async () => {
 			await start(JUDGE, name, "asks");
 			const running = world.run(await world.session(), await call());
 			assert.deepEqual(await answer(true), ["medium"]);
@@ -152,7 +152,7 @@ for (const name of ["a-judge", "z-judge"]) {
 			// The gate may give up the question as Pi Roam stops. Else, in front of the judge, it asks again.
 			if (outside) void answer(true).catch(() => {});
 			const read = await running;
-			assert.doesNotMatch(read, /may have partially run/);
+			assert.doesNotMatch(read, /may have partially run|was started/);
 			if (!outside) assert.match(read, NOT_RUN);
 			assert.deepEqual(started().map(({ level }) => level), /one: high, chosen by/.test(read) ? ["high"] : []);
 			assert.equal(world.models.judged.length, 1);
@@ -184,7 +184,7 @@ for (const name of ["a-judge", "z-judge"]) {
 				await world.models.seen(CHILD, ({ text }) => text.includes(args.task));
 				await world.restart();
 				const read = await running;
-				assert.match(read, /interrupted by a restart and may have partially run/);
+				assert.match(read, /interrupted by a restart, but its subagent was started and is there/);
 				assert.doesNotMatch(read, NOT_RUN);
 			}
 			done.resolve();
