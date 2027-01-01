@@ -7,12 +7,14 @@
 
 import { type Choice, type Limit, same } from "./choose.ts";
 
-/** A request failed because of a limit. Its run may still try again or end. */
+/** A request failed. Its run may still try again under the same task, or end. */
 export type Armed = {
 	/** The task of the request, which the run's failure names. */
 	task: number;
 	from: Choice;
-	/** Whether the failed answer showed text or asked for a tool. */
+	/** Whether the last failure was a limit. */
+	limit: boolean;
+	/** Whether any failed answer of this task showed text or asked for a tool. */
 	output: boolean;
 	/** When the limit ends, if the provider said so. */
 	reset: number | null;
@@ -29,6 +31,8 @@ export type Plan = {
 	names: { from: string; to: string };
 	reset: number | null;
 	stops: number;
+	/** When the request failed, or a person pressed. */
+	at: number;
 	offered: boolean;
 };
 
@@ -63,18 +67,21 @@ export type Step =
 	| "model"
 	/** Wait until Pi Roam applied it. */
 	| "apply"
+	/** It took too long to go on without asking: offer it. */
+	| "late"
 	/** Start the run again and remove the plan, in one commit. */
 	| "continue"
 	/** A person's message, choice or Stop came first: forget it. */
 	| "over";
 
-export function nextStep({ armed, plan }: Pick<State, "armed" | "plan">, facts: Facts): Step {
-	if (armed !== null && facts.failure === armed.task && !facts.running)
+export function nextStep({ armed, plan }: Pick<State, "armed" | "plan">, facts: Facts, now: number): Step {
+	if (armed?.limit && facts.failure === armed.task && !facts.running)
 		return facts.stops === armed.stops && same(facts.choice, armed.from) ? "decide" : "over";
 	if (plan === null) return "none";
 	if (facts.running || facts.failure !== plan.task) return "over";
 	if (plan.offered) return "none";
 	if (facts.stops !== plan.stops) return "over";
+	if (!isFresh(plan.at, now)) return "late";
 	if (same(facts.choice, plan.to)) return same(facts.agent, plan.to) ? "continue" : "apply";
 	return same(facts.choice, plan.from) ? "model" : "over";
 }
@@ -84,7 +91,11 @@ const FRESH_MS = 15 * 60_000;
 
 /** Whether the work goes on without asking: never after output, which the same request would bring a second time. */
 export function mayContinue({ output, at }: Pick<Armed, "output" | "at">, now: number): boolean {
-	return !output && now - at < FRESH_MS;
+	return !output && isFresh(at, now);
+}
+
+function isFresh(at: number, now: number): boolean {
+	return now - at < FRESH_MS;
 }
 
 /** Where the session is away from once it runs on `to`; `null`: it is at home. */
