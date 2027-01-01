@@ -144,6 +144,8 @@ class Waiter {
 	readonly #runtime;
 	readonly #published;
 	readonly #waits = new Map<ConversationId, Wait>();
+	/** The model each conversation asked last. An answer itself names no account, only the model. */
+	readonly #asked = new Map<ConversationId, Model>();
 	/** The conversations whose Stops are heard, each until its session closes. */
 	readonly #watched = new Map<ConversationId, OpenHarness>();
 	#timer: ReturnType<typeof setTimeout> | undefined;
@@ -187,7 +189,9 @@ class Waiter {
 		});
 		this.hooks = hook(GenerationTask, {
 			// A run that somebody else started ends the waiting.
-			beforeRequest: (_request, api) => {
+			beforeRequest: async (_request, api, context) => {
+				const { model } = await api.agent(context);
+				if (model !== undefined) this.#asked.set(api.conversationId, { provider: model.provider, model: model.modelId });
 				if (this.#waits.has(api.conversationId)) void this.#check(api.conversationId);
 				return undefined;
 			},
@@ -274,7 +278,8 @@ class Waiter {
 				const wasStopped = stopped !== undefined && stopped.id === (stopped.kind === "task" ? failed : failure.inputs[0]);
 				if (output || choice === undefined || wasStopped) return old;
 				// Another model was chosen in that moment: this limit is not that one's.
-				if (model !== undefined && !same(model, choice)) return old;
+				const asked = this.#asked.get(id);
+				if ((asked !== undefined && !same(asked, choice)) || (model !== undefined && model !== choice.model)) return old;
 				const input = { failed, reset: resetIn(failure.detail!, at ?? Date.now()) ?? null, tries };
 				const ownership = { kind: "conversation" } as const;
 				const waiter = await tx.createTask(this.task, input, { ownership, conversationId: id, background: true });
@@ -566,5 +571,5 @@ function seenOf(entry: EntryRecord): Seen {
 	const read = first !== undefined && first.role !== "system";
 	if (entry.kind !== AssistantEntry.kind || first?.role !== "assistant") return { id: entry.id, read };
 	const ok = first.stopReason !== "error" && first.stopReason !== "aborted";
-	return { id: entry.id, read, answer: { ok, output: hasOutput(first.content), model: { provider: first.provider, model: first.model } } };
+	return { id: entry.id, read, answer: { ok, output: hasOutput(first.content), model: first.model } };
 }

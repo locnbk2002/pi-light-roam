@@ -76,19 +76,19 @@ function spreadOf(key: string): number {
 export type Seen = {
 	readonly id: number;
 	/** How a model's answer ended, and whether it showed text or asked for a tool; missing for every other entry. */
-	readonly answer?: { readonly ok: boolean; readonly output: boolean; readonly model: Model };
+	readonly answer?: { readonly ok: boolean; readonly output: boolean; readonly model: string };
 	/** Whether the model reads it. What only people see says nothing about a request. */
 	readonly read: boolean;
 };
 
 /**
  * The attempts at the last request: whether one of them had already shown something, and the
- * `model` of the newest one, if a model was asked at all.
+ * id of the `model` of the newest one, if a model was asked at all.
  * `progress`: whether a model answered since the entry `first`, at which the run began.
  */
 export function attemptsIn(newestFirst: readonly Seen[], first: number | undefined) {
 	let output = false;
-	let model: Model | undefined;
+	let model: string | undefined;
 	for (const { answer, read } of newestFirst) {
 		if (answer === undefined && !read) continue;
 		if (answer === undefined || answer.ok) break;
