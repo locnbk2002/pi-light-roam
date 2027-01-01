@@ -14,7 +14,8 @@
   "chord": {
     "plugins": [
       "plugins/models",
-      "plugins/cli-sync"
+      "plugins/cli-sync",
+      "plugins/web-search"
     ]
   },
   "pi": {

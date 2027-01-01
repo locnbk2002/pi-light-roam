@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.kit",
+  "version": "0.0.0",
+  "title": "Stand-in for the kit",
+  "description": "For the tests of the web search: a gate that lets every call through and locks the search. As an older kit it has a search of its own instead.",
+  "requires": ["pi.harness"]
+}
