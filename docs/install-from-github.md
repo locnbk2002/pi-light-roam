@@ -55,9 +55,9 @@ an account first: the gear in the sidebar, **+ New**, **Model provider**. If you
 in it, send the message `Run pi-light-kit-gate-probe with bash` and open the call: the result must say that it "found every
 part of the gate". "command not found" means that **nothing checks the agents**: stop the Pi.
 
-`pi-light-roam` brings two plugins, the model list and the [CLI sync](../plugins/cli-sync/README.md). The sync starts at
-once and gives the pi CLI's sessions of the last 7 days a Pi Roam session; switch it off in Settings, Plugins, if you don't
-want that. Its other half is an extension for the CLI:
+The [README](../README.md) lists the plugins `pi-light-roam` brings. One of them, the
+[CLI sync](../plugins/cli-sync/README.md), starts at once and gives the pi CLI's sessions of the last 7 days a Pi Roam
+session; switch it off in Settings, Plugins, if you don't want that. Its other half is an extension for the CLI:
 
 ```sh
 pi install git:github.com/locnbk2002/pi-light-roam
