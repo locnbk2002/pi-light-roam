@@ -1,0 +1,78 @@
+/* The usage beside the chat and its chip below the message field. Elanor's tokens. */
+
+.pane,
+.account,
+.limit {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.pane {
+	flex: 1 1 0;
+	gap: var(--semantic-dimension-space-gap-medium);
+	min-block-size: 0;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+}
+
+.pane > * {
+	flex: none;
+}
+
+.top,
+.head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.top > :first-child {
+	flex: 1 1 12rem;
+}
+
+.account {
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding: var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.note {
+	color: var(--semantic-color-text-secondary);
+}
+
+.mark,
+.chip {
+	flex: none;
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.chip {
+	min-block-size: var(--semantic-dimension-size-small);
+	border: none;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.chip[data-usage-chip="nearly"] {
+	background: var(--semantic-color-background-fill-secondary-warning);
+}
+
+.chip[data-usage-chip="limit"] {
+	background: var(--semantic-color-background-fill-secondary-negative);
+}
+
+/* A phone: the pane reaches the screen's edges. */
+@media (width < 48rem) {
+	.pane {
+		padding-inline: var(--semantic-dimension-space-padding-small);
+	}
+}

@@ -3,7 +3,7 @@
 // switched off; a hold then waits, so bound it with a deadline and go on as with "unknown".
 //
 //   const usage = await ctx.get(SessionUsage, { session });      // in the session's own worker, or on the server
-//   await until(usage.complete, (complete) => complete, limited); // each account was asked once
+//   await until(usage.complete, (complete) => complete, limited); // no account waits to be read
 //   usage.accounts.value.find((account) => account.provider === provider);
 //
 // Nothing here names a person: no sign-in, no mail address, no account id of the provider, no name of the account.
@@ -42,8 +42,9 @@ export type UsageWindow = Static<typeof UsageWindow>;
 /**
  * What is known of an account:
  * - `current`: read a few minutes ago at most.
- * - `out-of-date`: older, because it could not be read again since (`why`). The windows are those of `readAt`.
- * - `unknown`: nothing could be read (`why`), or not yet. There are no windows: that is not 0 %.
+ * - `out-of-date`: older, because it could not be read again since (`why`), or is being read right now. The windows are
+ *   those of `readAt`.
+ * - `unknown`: nothing could be read (`why`). There are no windows: that is not 0 %.
  * - `no-usage`: this account reports none, such as one with an API key.
  */
 export const UsageState = oneOf("current", "out-of-date", "unknown", "no-usage");
@@ -67,7 +68,7 @@ export const AccountUsage = obj({
 	/** Whose subscription it is; `other` has the state `no-usage`. */
 	service: oneOf("claude", "chatgpt", "other"),
 	state: UsageState,
-	/** `null` while the last reading went well, and before the first one. */
+	/** `null` while the last reading went well. */
 	why: union([UsageFailure, nul()]),
 	/** The limits the provider reported, those of the whole account first. One that it did not report is missing. */
 	windows: arr(UsageWindow, { max: 20 }),
@@ -89,8 +90,9 @@ export const SessionUsage = usagePlugin.remote("session-usage", {
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: {
-		/** Whether the accounts are known and each was read, or failed to be, at least once. */
+		/** Whether the accounts are known and none of them waits to be read: what is there is the newest there is. */
 		complete: bool(),
+		/** An account is missing until its first reading ended, well or not. */
 		accounts: arr(AccountUsage),
 	},
 	methods: {
