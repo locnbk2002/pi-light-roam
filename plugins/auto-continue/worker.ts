@@ -194,6 +194,8 @@ class Waiter {
 			onRunEnd: (end, api) => {
 				if (end.kind === "unanswered" && end.reason === "model_error" && isResetLimit(end.detail))
 					void this.#begin(api.conversationId, false);
+				// A run can also end before it asked a model.
+				else if (this.#waits.has(api.conversationId)) void this.#check(api.conversationId);
 			},
 		});
 		self.on(this.#settings, () => {
@@ -257,7 +259,7 @@ class Waiter {
 				// A subagent's parent hears of the failure and decides.
 				if (state.seen === failed || this.#isSubagent(id) || (await tx.conversation(id))?.owner !== undefined) return undefined;
 				const { items } = await tx.scanEntries({ conversationId: id, order: "descending" }, ENTRIES);
-				const { output, progress } = attemptsIn(items.map(seenOf), first);
+				const { output, progress, model } = attemptsIn(items.map(seenOf), first);
 				const at = (await tx.task(failed))?.endedAt;
 				if (late && (at === undefined || Date.now() - at > FRESH_MS)) return undefined;
 				const { run: stopped } = await tx.doc(StopsDoc, id);
@@ -271,6 +273,8 @@ class Waiter {
 				// Once an answer had begun, or after a Stop in the moment since, a person decides.
 				const wasStopped = stopped !== undefined && stopped.id === (stopped.kind === "task" ? failed : failure.inputs[0]);
 				if (output || choice === undefined || wasStopped) return old;
+				// Another model was chosen in that moment: this limit is not that one's.
+				if (model !== undefined && !same(model, choice)) return old;
 				const input = { failed, reset: resetIn(failure.detail!, at ?? Date.now()) ?? null, tries };
 				const ownership = { kind: "conversation" } as const;
 				const waiter = await tx.createTask(this.task, input, { ownership, conversationId: id, background: true });
@@ -481,6 +485,8 @@ class Waiter {
 		const advance = () => void setImmediate(() => this.#waits.has(id) && void this.#check(id));
 		const end = () => void this.#watched.delete(id);
 		if ((await open.durable.observeDoc(StopsDoc, id, { advance, end }, BACKGROUND_CONTEXT)) === undefined) end();
+		// A Stop may have come just before.
+		advance();
 	}
 
 	/** Shows the page what is stored now. */
@@ -560,5 +566,5 @@ function seenOf(entry: EntryRecord): Seen {
 	const read = first !== undefined && first.role !== "system";
 	if (entry.kind !== AssistantEntry.kind || first?.role !== "assistant") return { id: entry.id, read };
 	const ok = first.stopReason !== "error" && first.stopReason !== "aborted";
-	return { id: entry.id, read, answer: { ok, output: hasOutput(first.content) } };
+	return { id: entry.id, read, answer: { ok, output: hasOutput(first.content), model: { provider: first.provider, model: first.model } } };
 }
