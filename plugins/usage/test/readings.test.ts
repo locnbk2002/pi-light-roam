@@ -114,5 +114,8 @@ describe("what others are told", () => {
 		const full = { ...usage, limitReached: true, readAt: RESET as typeof usage.readAt };
 		assert.deepEqual(chipOf(full, "claude-sonnet-5", RESET - 1), { kind: "limit" });
 		assert.equal(chipOf(full, "claude-sonnet-5", RESET)?.kind, "percents", "the limit started again");
+		const week = { window: "week", model: null, usedPercent: 100, resetsAt: null } as const;
+		const both = { ...full, windows: [full.windows[0]!, week] };
+		assert.deepEqual(chipOf(both, "claude-sonnet-5", RESET), { kind: "limit" }, "the weekly one still holds");
 	});
 });

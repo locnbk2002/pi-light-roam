@@ -16,9 +16,15 @@ export function asOf(account: AccountUsage, now: number): AccountUsage {
 	return old ? { ...account, state: "out-of-date" } : account;
 }
 
-/** Whether the provider still takes no requests, as far as `account` says: not after a limit started again. */
+/**
+ * Whether the provider still takes no requests, as far as `account` says. Once a limit of the whole account started again,
+ * only while another one is used up.
+ */
 export function limitHolds({ limitReached, state, windows }: AccountUsage, now: number): boolean {
-	return limitReached && state === "current" && !windows.some((window) => startedAgain(window, now));
+	if (!limitReached || state !== "current") return false;
+	const whole = windows.filter(({ model }) => model === null);
+	const running = whole.filter((window) => !startedAgain(window, now));
+	return running.length === whole.length || running.some(({ usedPercent }) => usedPercent >= 100);
 }
 
 /** From how much on a limit is shown as nearly used up, in percent. */
