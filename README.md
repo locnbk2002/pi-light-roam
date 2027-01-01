@@ -24,6 +24,7 @@ Needs Linux with Landlock, util-linux 2.40 or newer (`setpriv`) and Node 26.15.1
 npm ci
 npm run check                            # TypeScript and `pi-roam plugin check`
 npm test                                 # real servers and session workers with stand-in models; no sign-in
+npm test -- sync web-search              # only the files with one of these in their path
 npm run test:page                        # the Settings page; needs Chrome or Chromium, or CHROMIUM_BIN=<its path>
 
 scripts/test-pi.sh start                 # also: stop, status, restart
@@ -35,7 +36,9 @@ scripts/test-pi.sh pi plugin list        # any other pi-roam command
 Tests never use a real model: a scripted one or a small server on this machine answers. `scripts/test/no-network.mjs` is
 loaded into the Node processes of a run (tests, servers, session workers, the CLI) and refuses a connection to anywhere
 else, so a mistake fails instead of reaching a provider. It is no sandbox: a browser or another program is not held back.
-The slow files run several cases at a time (`AT_ONCE` in each), every case with a server or a small system of its own.
+`scripts/test/run.mjs` starts the longest files first and as many at once as the memory has room for; give a container 5 GB
+or more for a fast run. Two slow files also run several cases at a time (`AT_ONCE`), each with a server or a small system
+of its own.
 
 In tests, load a plugin by its own folder, not by this repository: Pi Roam builds no plugin that uses a built-in plugin's
 contract from a repository whose `node_modules` hold the running Pi Roam.

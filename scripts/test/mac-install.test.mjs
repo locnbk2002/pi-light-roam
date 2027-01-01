@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { MEMORY } from "./memory.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const SCRIPT = readFileSync(join(REPO, "scripts/mac-install.sh"), "utf8");
@@ -101,8 +102,8 @@ async function scene(files, text) {
 	assert.ok(error === null && stdout.endsWith("THE END\n"), `ended with ${error?.signal ?? error?.code ?? 0}\n${stdout}\n${stderr}`);
 }
 
-/** How many scenes run at a time. Those with the real Pi Roam take up to a GB each, and a run has to do with 2.5. */
-const AT_ONCE = { script: 4, roam: 2 };
+/** How many scenes run at a time. Those with the real Pi Roam take up to a GB each, beside the other test files. */
+const AT_ONCE = { script: 4, roam: MEMORY < 4 ? 1 : 2 };
 
 describe("with a made-up kit", { skip, concurrency: AT_ONCE.script }, () => {
 	let files;

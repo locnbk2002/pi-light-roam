@@ -1,0 +1,47 @@
+// `npm test`: every test file in a process of its own, several at a time. It does what `node --test` does, but starts the
+// longest files first, so that none is left running alone at the end, and no more at once than the memory has room for: a
+// test that runs out of it fails as if the code were wrong.
+//
+//   npm test                                    all files
+//   npm test -- sync mac-install                the files with one of these in their path
+//   npm test -- --test-concurrency=1            one file at a time
+//   npm test -- --test-name-pattern=guide       only cases with such a name
+import { globSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { run } from "node:test";
+import { spec } from "node:test/reporters";
+import { parseArgs } from "node:util";
+import { MEMORY } from "./memory.mjs";
+
+/** The files that take longest, the longest first. */
+const LONG = [
+	"scripts/test/mac-install.test.mjs",
+	"plugins/effort-judge/test/worker.test.ts",
+	"plugins/effort-judge/test/with-kit.test.ts",
+	"plugins/cli-sync/test/sync.test.ts",
+	"plugins/git-graph/test/server.test.ts",
+];
+/** What a file with a real server takes at its peak, in GB. */
+const EACH = 0.8;
+
+const { values, positionals } = parseArgs({
+	allowPositionals: true,
+	options: { "test-concurrency": { type: "string" }, "test-name-pattern": { type: "string", multiple: true } },
+});
+const place = (file) => (LONG.includes(file) ? LONG.indexOf(file) : LONG.length);
+const files = globSync(["plugins/*/test/*.test.ts", "scripts/test/*.test.mjs"])
+	.map((file) => file.replaceAll("\\", "/"))
+	.filter((file) => positionals.length === 0 || positionals.some((part) => file.includes(part)))
+	.sort((one, other) => place(one) - place(other) || one.localeCompare(other));
+if (files.length === 0) throw new Error(`no test file has ${positionals.join(" or ")} in its path`);
+
+const fitting = Math.max(1, Math.min(availableParallelism() - 1, Math.floor(MEMORY / EACH)));
+const concurrency = Number(values["test-concurrency"] ?? fitting);
+if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("--test-concurrency takes a number from 1 on");
+console.log(`${files.length} files, ${concurrency} at a time (${MEMORY.toFixed(1)} GB)`);
+run({ files, concurrency, timeout: 120_000, testNamePatterns: values["test-name-pattern"] })
+	.on("test:fail", () => {
+		process.exitCode = 1;
+	})
+	.compose(spec)
+	.pipe(process.stdout);

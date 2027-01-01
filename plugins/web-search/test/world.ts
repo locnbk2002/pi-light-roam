@@ -1,7 +1,7 @@
 // A real Pi Roam server with real session workers, the web search and a kit beside it, on throwaway folders. A session
 // that is not on the stand-in for OpenAI gets a scripted model of its own.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,10 +93,25 @@ export class World {
 		try {
 			world.folder = await world.newFolder("work");
 			process.env.HOME = await world.newFolder("home");
+			// Where a person installs them, so that they can be switched off. They are there before the start: installed after
+			// it, every plugin would be built twice.
+			const dataDir = await world.newFolder("data");
+			const installed = join(dataDir, "plugins");
+			await mkdir(installed);
+			if (kit !== undefined) await symlink(kit, join(installed, "kit"));
+			if (wrapper !== undefined) await symlink(WRAPPER, join(installed, wrapper));
+			// Without its tests: Pi Roam takes no plugin that has another one, such as a stand-in, inside its folder.
+			const search = join(await world.newFolder("installed"), "web-search");
+			await cp(WEB_SEARCH, search, {
+				recursive: true,
+				filter: (path) => !path.startsWith(join(WEB_SEARCH, "test")),
+			});
+			await symlink(search, join(installed, "web-search"));
 			world.server = await testServer(
 				// Each session has a process of its own. The finished ones end soon, or a file with many needs gigabytes.
 				{
 					idleMs: 2_000,
+					dataDir,
 					plugins: [OPENAI, ...(models ? [MODELS] : []), TEST_MODEL_PROVIDER],
 					// The real kit is tried beside all of Pi Roam's own plugins, as it is used.
 					leaveOut: kit === undefined || kit === GATE ? UNUSED_BUILT_INS : [],
@@ -105,17 +120,6 @@ export class World {
 			);
 			world.owner = await machineOwner(world.server, context);
 			world.project = await world.newProject("Work");
-			// Where a person installs them, so that they can be switched off.
-			if (kit !== undefined) await symlink(kit, join(world.server.userRoot, "kit"));
-			if (wrapper !== undefined) await symlink(WRAPPER, join(world.server.userRoot, wrapper));
-			// Without its tests: Pi Roam takes no plugin that has another one, such as a stand-in, inside its folder.
-			const installed = join(await world.newFolder("installed"), "web-search");
-			await cp(WEB_SEARCH, installed, {
-				recursive: true,
-				filter: (path) => !path.startsWith(join(WEB_SEARCH, "test")),
-			});
-			await symlink(installed, join(world.server.userRoot, "web-search"));
-			await world.server.apply(context);
 			await world.asOwner(async (ctx) => {
 				const { problems } = await ctx.get(ControlPlugins, {});
 				assert.deepEqual((await until(problems, (now) => now !== null, ctx)).rows, []);
