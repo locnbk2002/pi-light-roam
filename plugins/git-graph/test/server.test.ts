@@ -39,6 +39,7 @@ import {
 	testServer,
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
+import { UNUSED_BUILT_INS } from "../../../scripts/test/unused-built-ins.ts";
 import { GitGraph, LABELS_MAX, PATCH_MAX, REPOSITORIES_MAX, type Row, type Span, WORKING } from "../contract.ts";
 import { between, onceBefore } from "./between.ts";
 import { inFolder, longHistory, type Repo, repository } from "./repos.ts";
@@ -51,7 +52,7 @@ let home: { readonly workspace: WorkspaceId; readonly session: SessionId };
 let graph: Reference<typeof GitGraph>;
 
 before(async () => {
-	server = await testServer({ plugins: [ROOT] }, context);
+	server = await testServer({ plugins: [ROOT], leaveOut: UNUSED_BUILT_INS }, context);
 	machine = await thisDevice(server);
 	home = await sessionIn(server, server.home);
 	graph = await graphOf(await owner(server, context), home.session);
