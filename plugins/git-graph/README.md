@@ -22,7 +22,7 @@ pane like any other, or zoom it to the whole width (`Cmd+;` or `Ctrl+;`, then `z
 - With the keyboard, the arrow keys move through the commits, Enter or Space opens the one you are at, and Shift+Enter
   compares it with the open one.
 - The list of repositories holds the one the session's folder is in, those right below that folder, and their worktrees.
-  It does not search deeper, and stops after 100 repositories or about 10 seconds.
+  It does not search deeper, and stops after 100 repositories, 10,000 entries of the folder or 10 seconds.
 - Older commits load while you scroll. **Go to HEAD**, and going to a parent or a commit you found, reads at most 20,000
   older commits at once. You can cancel it, or go again to read on.
 - It looks again when an agent's turn ends and every few seconds, but only while you see it. New commits and new edits
@@ -37,8 +37,9 @@ People in the session who may see its files there. Each question to the server c
 
 - With **Use** of the machine: every repository on it, as in Pi Roam's Files.
 - With **Read** alone: only a repository that lies in the session's folders with all its history. One that keeps history
-  elsewhere is refused, because the graph would show that too: a worktree of a repository outside, or one that borrows
-  commits from outside (Git's alternates). They also see only commits the graph has, not one taken back since.
+  elsewhere is refused, because the graph would show that too: a worktree of a repository outside, one that borrows
+  commits from outside (Git's alternates), or one with a link in its Git folder that leads outside. They also see only
+  commits the graph has, not one taken back since.
 
 **Whoever sees the graph sees the whole history**, also what was deleted later. When someone loses the right, the graph
 goes from their page at the next look, within seconds.
@@ -50,10 +51,14 @@ Agents do not get it: they run Git themselves.
 Git, on the session's machine, 2.32 or newer. A repository's configuration can name programs, and names and messages can
 hold anything, so:
 
-- For each question the server makes a small Git folder of its own in the machine's temporary folder, and removes it
-  after the answer. In there are only the server's own configuration and the branches as they were at that moment. Files
-  on disk are read only from there, so Git sees no filter that the repository or your own Git configuration names, also
-  not one added in that moment.
+- For each question the server makes a small Git folder of its own, and removes it after the answer. In there are only
+  the server's own configuration, the branches as they were at that moment, and the repository's lists of ignored files,
+  attributes and sparse folders. Files on disk are read only from there, so Git sees no filter that the repository or
+  your own Git configuration names, also not one added in that moment.
+- These folders are in `~/.cache/pi-git-graph` on that machine, which only your account can open. One that a stopped
+  server left behind goes at a later question, once it is ten minutes old.
+- Git gets no environment from Pi Roam but the place of programs (`PATH`) and of your own settings (`HOME`,
+  `XDG_CONFIG_HOME`). Variables such as `GIT_DIR` or `GIT_CONFIG_COUNT` do not reach it.
 - Because filters are off, a file kept with one (Git LFS) can show as changed on disk when only its time changed.
 - Git runs without hooks, external diffs, text converters, file system monitors, signature checks, pagers and prompts,
   and fetches nothing.
@@ -65,11 +70,14 @@ hold anything, so:
 
 What this does not cover:
 
-- A program that runs under the same account as Pi Roam's Git could change that temporary folder while a question is
-  answered. It could also change that account's files or programs directly, so this gives it nothing new, unless it is
-  confined to the temporary folder.
-- For people with Read alone, the server checks where the history is before and after each answer. A program on the
-  machine that swaps the repository and swaps it back within one answer is not noticed.
+- Git itself is not locked in. A program that runs under the same account could change the server's Git folder while a
+  question is answered, or the `git` that `PATH` leads to. It could change that account's files directly too, so this
+  gives it nothing new.
+- For people with Read alone, the server checks before and after each answer where the repository and the links in its
+  Git folder lead. Not noticed are: a program on the machine that swaps something and swaps it back within one answer, a
+  link in place of a single file among the loose objects, and hard links and mounts. A repository with more than 50,000
+  files in the folders it checks is refused.
+- It needs `sh` on the machine, so it does not run on Windows without one.
 
 Limits: 3,000 files in a commit or comparison, 1 MB for one diff, 100 stashes, 100 results in a search, 2,000 branches
 to choose from. In a repository with a very long history, `git commit-graph write --reachable` makes the pages load
