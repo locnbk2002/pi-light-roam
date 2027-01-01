@@ -21,6 +21,7 @@ const LONG = [
 	"plugins/effort-judge/test/with-kit.test.ts",
 	"plugins/cli-sync/test/sync.test.ts",
 	"plugins/git-graph/test/server.test.ts",
+	"scripts/test/run.test.mjs",
 ];
 /** What a file with a real server takes at its peak, in GB. */
 const EACH = 0.8;
@@ -29,16 +30,27 @@ const EACH = 0.8;
 const HANGS = 300_000;
 
 // The run is a process of its own that leads a process group. Whatever a test starts is in that group, also once its parent
-// has ended, so nothing is left when the run is ended early.
+// has ended, so nothing of it is left after the run. (Pi Roam's session workers lead groups of their own, and end when their
+// server does.)
 if (process.send === undefined) {
 	const args = [...process.execArgv, ...process.argv.slice(1)];
 	const group = spawn(process.execPath, args, { detached: true, stdio: ["ignore", "inherit", "inherit", "ipc"] });
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.kill(-group.pid, "SIGKILL"));
-	process.exit(await new Promise((done) => group.once("exit", (code) => done(code ?? 1))));
+	let result;
+	group.once("message", (code) => {
+		result = code;
+		process.kill(-group.pid, "SIGKILL");
+	});
+	process.exit(await new Promise((done) => group.once("exit", (code) => done(result ?? code ?? 1))));
 }
 // When the process above is gone, so is this group. Listening alone must not keep a finished run open.
 process.once("disconnect", () => process.kill(-process.pid, "SIGKILL"));
 process.channel.unref();
+// All is done and written. This process waits to be killed with its group, so that the group's number is still its own.
+process.once("beforeExit", () => {
+	process.send(process.exitCode ?? 0);
+	process.channel.ref();
+});
 
 const { values, positionals } = parseArgs({
 	allowPositionals: true,
