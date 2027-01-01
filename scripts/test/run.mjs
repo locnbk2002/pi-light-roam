@@ -6,7 +6,7 @@
 //   npm test -- sync mac-install                the files with one of these in their path
 //   npm test -- --test-concurrency=1            one file at a time
 //   npm test -- --test-name-pattern=guide       only cases with such a name
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { globSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { run } from "node:test";
@@ -27,6 +27,18 @@ const EACH = 0.8;
 
 /** When a case counts as hanging, in ms. Far more than any takes, as a busy machine makes them many times slower. */
 const HANGS = 300_000;
+
+// The run is a process of its own that leads a process group. Whatever a test starts is in that group, also once its parent
+// has ended, so nothing is left when the run is ended early.
+if (process.send === undefined) {
+	const args = [...process.execArgv, ...process.argv.slice(1)];
+	const group = spawn(process.execPath, args, { detached: true, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.kill(-group.pid, "SIGKILL"));
+	process.exit(await new Promise((done) => group.once("exit", (code) => done(code ?? 1))));
+}
+// When the process above is gone, so is this group. Listening alone must not keep a finished run open.
+process.once("disconnect", () => process.kill(-process.pid, "SIGKILL"));
+process.channel.unref();
 
 const { values, positionals } = parseArgs({
 	allowPositionals: true,
@@ -49,35 +61,15 @@ if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("--test-c
 console.log(`${files.length} files, ${concurrency} at a time (${MEMORY.toFixed(1)} GB)`);
 const hangs = Number(values.hangs ?? HANGS);
 
-/** The processes started from here, and from those. */
-function started() {
-	const all = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
-		.trim()
-		.split("\n")
-		.map((line) => line.trim().split(/\s+/).map(Number));
-	const found = [process.pid];
-	for (const parent of found) found.push(...all.filter(([, of]) => of === parent).map(([pid]) => pid));
-	return found.slice(1);
-}
-
 // Node ends a case after its time, but waits for ever for a file whose process does not end. No case takes longer than
-// `hangs`, so when none has ended for a good while longer, what still runs is asked to stop, and killed if it does not.
+// `hangs`, so when none has ended for a good while longer, what still runs is asked to stop, and then the whole group is
+// killed, this process with it.
 const stop = new AbortController();
 const watchdog = setTimeout(() => {
 	console.error(`No test ended for ${(hangs * 1.2) / 1000} seconds: the files still running are stopped`);
-	// Listed now: a process whose parent has ended cannot be told from others.
-	const running = started();
+	process.exitCode = 1;
 	stop.abort();
-	setTimeout(() => {
-		for (const pid of running) {
-			try {
-				process.kill(pid, "SIGKILL");
-			} catch {
-				// It has ended.
-			}
-		}
-		process.exit(1);
-	}, 5_000);
+	setTimeout(() => process.kill(-process.pid, "SIGKILL"), 5_000);
 }, hangs * 1.2);
 
 run({ files, concurrency, timeout: hangs, signal: stop.signal, testNamePatterns: values["test-name-pattern"] })

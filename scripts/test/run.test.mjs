@@ -19,6 +19,11 @@ const FILES = {
 		const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
 		writeFileSync("child", String(child.pid));
 		it("passes", () => {});`,
+	"ends before a process it left": `
+		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
+		writeFileSync("child", String(child.pid));
+		it("passes", () => {});
+		child.unref();`,
 };
 /** Those that end by themselves. */
 const END = ["passes", "fails", "crashes"];
