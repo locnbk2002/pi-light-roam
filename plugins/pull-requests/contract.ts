@@ -141,7 +141,7 @@ export const Found = union([
 		branch: str(),
 		/** The open ones first, then the ones changed last. */
 		requests: arr(Summary),
-		/** What to make a new one of: missing when the branch is on no host yet, or can't be one's source. */
+		/** What to make a new one of; `without` says why there is nothing. */
 		create: opt(
 			obj({
 				source: RepoName,
@@ -153,6 +153,8 @@ export const Found = union([
 				differs: bool(),
 			}),
 		),
+		/** Nothing to make one of: the branch is on no host yet, others are merged into it, or its repository is archived. */
+		without: opt(union([lit("notPushed"), lit("isBase"), lit("archived")])),
 		/** The repositories that could not be asked, with the reason. */
 		problems: arr(obj({ repo: str(), why: MessageSchema })),
 	}),

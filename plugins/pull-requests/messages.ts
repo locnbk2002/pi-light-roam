@@ -31,7 +31,9 @@ export const messages = pullRequestsPlugin.messages({
 		problem: (repo: string, why: string) => `${repo}: ${why}`,
 		choose: "Pull requests of this branch",
 		none: (branch: string) => `${branch} has no pull request yet.`,
-		notPushed: "The branch is not on GitHub or GitLab yet. Push it to make a pull request.",
+		notPushed: (branch: string) => `${branch} is not on GitHub or GitLab yet. Push it to make a pull request.`,
+		isBase: (branch: string) => `Pull requests are merged into ${branch}. Switch to another branch to see or make one.`,
+		archived: () => "This repository is archived: no pull request can be made.",
 		differs: "The branch on the host has other commits than this folder. Push first if the new ones belong in it.",
 
 		create: (provider: Provider) => `Create ${one(provider)}`,
