@@ -35,6 +35,7 @@ import {
 	defineTask,
 	type EntryId,
 	type EntryRecord,
+	type GenerationCheckpoint,
 	GenerationTask,
 	hook,
 	LiveDoc,
@@ -59,6 +60,8 @@ type State = {
 	wait: Wait | null;
 	/** The last failure that was looked at: each one is waited for once. */
 	seen: number;
+	/** The task whose request reached a limit last, and the model it was sent to. */
+	limited: (Model & { readonly task: number }) | null;
 	/** How often the session went on since a model last answered. */
 	tries: number;
 };
@@ -69,7 +72,7 @@ const StateDoc = defineDoc<State>({
 	scope: "conversation",
 	history: "latest",
 	fork: "initial",
-	initial: () => ({ wait: null, seen: -1, tries: 0 }),
+	initial: () => ({ wait: null, seen: -1, limited: null, tries: 0 }),
 	checkpointWhen: () => true,
 });
 
@@ -144,8 +147,6 @@ class Waiter {
 	readonly #runtime;
 	readonly #published;
 	readonly #waits = new Map<ConversationId, Wait>();
-	/** The model each conversation asked last. An answer itself names no account, only the model. */
-	readonly #asked = new Map<ConversationId, Model>();
 	/** The conversations whose Stops are heard, each until its session closes. */
 	readonly #watched = new Map<ConversationId, OpenHarness>();
 	#timer: ReturnType<typeof setTimeout> | undefined;
@@ -189,11 +190,13 @@ class Waiter {
 		});
 		this.hooks = hook(GenerationTask, {
 			// A run that somebody else started ends the waiting.
-			beforeRequest: async (_request, api, context) => {
-				const { model } = await api.agent(context);
-				if (model !== undefined) this.#asked.set(api.conversationId, { provider: model.provider, model: model.modelId });
+			beforeRequest: (_request, api) => {
 				if (this.#waits.has(api.conversationId)) void this.#check(api.conversationId);
 				return undefined;
+			},
+			afterResponse: async (message, api, context) => {
+				if (message.stopReason === "error" && isResetLimit(message.errorMessage))
+					await this.#limited(api.conversationId, api.taskId, context);
 			},
 			onRunEnd: (end, api) => {
 				if (end.kind === "unanswered" && end.reason === "model_error" && isResetLimit(end.detail))
@@ -250,6 +253,21 @@ class Waiter {
 		await this.#begin(id, true);
 	}
 
+	/**
+	 * Keeps which model a request that reached a limit was sent to. Only the task itself knows: a person may have chosen
+	 * another one meanwhile, and the answer names no account.
+	 */
+	async #limited(id: ConversationId, task: TaskId, context: Context): Promise<void> {
+		await this.#tried("keeping whose limit it is", async () => {
+			await this.#open()?.durable.commit(async (tx) => {
+				const checkpoint = (await tx.task(task))?.state.checkpoint as GenerationCheckpoint | undefined;
+				const model = checkpoint !== undefined && "model" in checkpoint ? checkpoint.model : undefined;
+				const state = await tx.doc(StateDoc, id);
+				state.limited = model === undefined ? null : { task, provider: model.provider, model: model.modelId };
+			}, context);
+		});
+	}
+
 	/** Starts to wait for the failure the conversation stands at, if it is a limit and was not looked at before. */
 	async #begin(id: ConversationId, late: boolean): Promise<void> {
 		const open = this.#open();
@@ -263,7 +281,7 @@ class Waiter {
 				// A subagent's parent hears of the failure and decides.
 				if (state.seen === failed || this.#isSubagent(id) || (await tx.conversation(id))?.owner !== undefined) return undefined;
 				const { items } = await tx.scanEntries({ conversationId: id, order: "descending" }, ENTRIES);
-				const { output, progress, model } = attemptsIn(items.map(seenOf), first);
+				const { output, progress } = attemptsIn(items.map(seenOf), first);
 				const at = (await tx.task(failed))?.endedAt;
 				if (late && (at === undefined || Date.now() - at > FRESH_MS)) return undefined;
 				const { run: stopped } = await tx.doc(StopsDoc, id);
@@ -277,9 +295,9 @@ class Waiter {
 				// Once an answer had begun, or after a Stop in the moment since, a person decides.
 				const wasStopped = stopped !== undefined && stopped.id === (stopped.kind === "task" ? failed : failure.inputs[0]);
 				if (output || choice === undefined || wasStopped) return old;
-				// Another model was chosen in that moment: this limit is not that one's.
-				const asked = this.#asked.get(id);
-				if ((asked !== undefined && !same(asked, choice)) || (model !== undefined && model !== choice.model)) return old;
+				// Another model was chosen in that moment, or it is not known whose limit it is.
+				const { limited } = plainOf(state);
+				if (limited?.task !== failed || !same(limited, choice)) return old;
 				const input = { failed, reset: resetIn(failure.detail!, at ?? Date.now()) ?? null, tries };
 				const ownership = { kind: "conversation" } as const;
 				const waiter = await tx.createTask(this.task, input, { ownership, conversationId: id, background: true });
@@ -571,5 +589,5 @@ function seenOf(entry: EntryRecord): Seen {
 	const read = first !== undefined && first.role !== "system";
 	if (entry.kind !== AssistantEntry.kind || first?.role !== "assistant") return { id: entry.id, read };
 	const ok = first.stopReason !== "error" && first.stopReason !== "aborted";
-	return { id: entry.id, read, answer: { ok, output: hasOutput(first.content), model: first.model } };
+	return { id: entry.id, read, answer: { ok, output: hasOutput(first.content) } };
 }

@@ -76,27 +76,24 @@ function spreadOf(key: string): number {
 export type Seen = {
 	readonly id: number;
 	/** How a model's answer ended, and whether it showed text or asked for a tool; missing for every other entry. */
-	readonly answer?: { readonly ok: boolean; readonly output: boolean; readonly model: string };
+	readonly answer?: { readonly ok: boolean; readonly output: boolean };
 	/** Whether the model reads it. What only people see says nothing about a request. */
 	readonly read: boolean;
 };
 
 /**
- * The attempts at the last request: whether one of them had already shown something, and the
- * id of the `model` of the newest one, if a model was asked at all.
+ * The attempts at the last request: whether one of them had already shown something.
  * `progress`: whether a model answered since the entry `first`, at which the run began.
  */
 export function attemptsIn(newestFirst: readonly Seen[], first: number | undefined) {
 	let output = false;
-	let model: string | undefined;
 	for (const { answer, read } of newestFirst) {
 		if (answer === undefined && !read) continue;
 		if (answer === undefined || answer.ok) break;
 		output ||= answer.output;
-		model ??= answer.model;
 	}
 	const progress = newestFirst.some(({ id, answer }) => answer?.ok === true && first !== undefined && id >= first);
-	return { output, progress, model };
+	return { output, progress };
 }
 
 /** Whether a failed answer showed a person text or asked for a tool. Thinking alone is neither. */

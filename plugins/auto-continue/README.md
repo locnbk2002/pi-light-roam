@@ -44,6 +44,8 @@ the agent is told to look at what is done.
   passed counts as now.
 - When Pi Roam stops in the moment between a failure and the start of the waiting, the session waits only if it is opened again
   within 15 minutes.
+- A limit that stops the summary of a long conversation, and not an answer, leaves the session stopped: Pi Roam does not tell
+  there which model was asked.
 
 ## Files
 
