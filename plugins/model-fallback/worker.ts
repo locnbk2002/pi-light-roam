@@ -7,6 +7,7 @@
 import {
 	BACKGROUND_CONTEXT,
 	contribute,
+	type Context,
 	type Ctx,
 	defineFacet,
 	type PiRoamPrincipal,
@@ -15,13 +16,15 @@ import {
 	until,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import { type ConversationKey, conversationId, conversationKey, inputAuthor, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
 import {
 	admitBySessionAccess,
 	AgentDoc,
+	AssistantEntry,
 	type AssistantMessage,
 	type ConversationId,
+	type EntryId,
 	defineDoc,
 	defineExtension,
 	GenerationTask,
@@ -47,7 +50,7 @@ import { type Candidate, chainOf, type Choice, PAUSE_MS, pickNext, same, standin
 import { FallbackNote, type Note, Recovery } from "./contract.ts";
 import { hasOutput, isLimit, resetIn } from "./limits.ts";
 import { modelFallbackPlugin } from "./plugin.ts";
-import { awayWith, type Facts, homeStep, nextStep, NOTHING, type State, waitOf } from "./recovery.ts";
+import { awayWith, type Facts, homeStep, nextStep, NOTHING, type State, triedIn, waitOf } from "./recovery.ts";
 import { currentUsage } from "./usage.ts";
 
 type WorkerCtx = Ctx<PiRoamPrincipal>;
@@ -63,11 +66,20 @@ const StateDoc = defineDoc<State>({
 	checkpointWhen: () => true,
 });
 
+/** How Pi Roam begins the failure of a request whose summary failed. */
+const COMPACTION = "Compaction failed: ";
+
 /** How long Pi Roam may take to apply a chosen model. */
 const APPLY_MS = 20_000;
 
 /** More steps than a change of the model has. */
 const STEPS_MAX = 12;
+
+/** How long a message waits at most for the way home; it must not be slow because of that. */
+const HOME_MS = 4000;
+
+/** More failed attempts than a request has. */
+const ATTEMPTS_MAX = 20;
 
 /** The longest time a timer takes. */
 const TIMER_MAX_MS = 2_000_000_000;
@@ -103,6 +115,10 @@ class Fallback {
 	readonly #returning = new Map<ConversationId, Promise<void>>();
 	/** Until when the way home is not looked for again. */
 	readonly #notBefore = new Map<ConversationId, number>();
+	/** The conversations whose work went on with another model and has no answer yet. */
+	readonly #trying = new Set<ConversationId>();
+	/** Whether the way home was not looked for because something ran. */
+	#skipped = false;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	readonly hooks;
 
@@ -155,8 +171,12 @@ class Fallback {
 			if (plan === null || !plan.offered || plan.task !== task || facts.running || facts.failure !== task) return false;
 			if (facts.choice === undefined) return false;
 			// The press is newer than any choice and any Stop before it.
-			state.away = awayWith(away, plan.from, plan.to);
-			state.plan = { ...plan, from: { ...facts.choice }, stops: facts.stops, at: Date.now(), offered: false };
+			const until = same(facts.choice, plan.from) ? plan.until : 0;
+			const set = same(facts.choice, plan.to);
+			const pressed = { ...plan, from: { ...facts.choice }, stops: facts.stops, at: Date.now(), offered: false, set, until };
+			state.plan = pressed;
+			if (set) state.away = awayWith(away, pressed);
+			state.tried = { first: facts.first, models: [] };
 			return true;
 		}, BACKGROUND_CONTEXT);
 		if (begun) await this.#recover(id);
@@ -167,18 +187,29 @@ class Fallback {
 	async #arm(message: AssistantMessage, api: HookApi): Promise<void> {
 		const open = this.#harness.value;
 		const error = message.errorMessage;
-		if (open === undefined || message.stopReason !== "error" || error === undefined) return;
+		if (open === undefined) return;
+		if (message.stopReason !== "error" && message.stopReason !== "aborted") return this.#answered(open, api.conversationId);
+		if (message.stopReason !== "error" || error === undefined) return;
 		const { model, thinkingLevel } = await api.agent(BACKGROUND_CONTEXT);
 		// A person's choice came while it was asked.
 		if (model === undefined || model.modelId !== message.model) return;
+		const shown = hasOutput(message.content) || (await shownBefore(api));
 		const at = Date.now();
 		const from: Choice = { provider: model.provider, model: model.modelId, thinking: thinkingLevel ?? "off" };
 		await open.durable.commit(async (tx) => {
 			const { count: stops } = await tx.doc(StopsDoc, api.conversationId);
 			const state = await tx.doc(StateDoc, api.conversationId);
 			const task = api.taskId;
-			const output = hasOutput(message.content) || (state.armed?.task === task && state.armed.output);
+			const output = shown || (state.armed?.task === task && state.armed.output);
 			state.armed = { task, from, limit: isLimit(error), output, unsure: false, reset: resetIn(error, at) ?? null, stops, at };
+		}, BACKGROUND_CONTEXT);
+	}
+
+	/** A model answered: from here on each one may be tried again. */
+	async #answered(open: OpenHarness, id: ConversationId): Promise<void> {
+		if (!this.#trying.delete(id)) return;
+		await open.durable.commit(async (tx) => {
+			(await tx.doc(StateDoc, id)).tried = { first: null, models: [] };
 		}, BACKGROUND_CONTEXT);
 	}
 
@@ -200,13 +231,16 @@ class Fallback {
 	async #steps(id: ConversationId, failed: Failed | undefined, ctx: WorkerCtx): Promise<void> {
 		const open = this.#harness.value;
 		if (open === undefined || open.closing) return;
-		if (failed?.detail !== undefined && isLimit(failed.detail)) await this.#armFromEnd(open, id, failed.task, failed.detail, ctx);
+		if (failed?.detail?.startsWith(COMPACTION) && isLimit(failed.detail)) await this.#armFromEnd(open, id, failed.task, failed.detail, ctx);
 		for (let count = 0; count < STEPS_MAX; count++) {
 			const { state, facts } = await this.#read(open, id, ctx);
 			const { plan } = state;
 			switch (nextStep(state, facts, Date.now())) {
 				case "none":
-					if (state.away !== null) this.#turn.set(this.#turn.value + 1);
+					if (state.away !== null || this.#skipped) {
+						this.#skipped = false;
+						this.#turn.set(this.#turn.value + 1);
+					}
 					return;
 				case "over":
 					await this.#drop(open, id, ctx);
@@ -215,6 +249,7 @@ class Fallback {
 					await this.#decide(open, id, state, ctx);
 					break;
 				case "model":
+					if (!(await this.#setting(open, id, ctx))) break;
 					await chooseModel(open, conversationKey(id), plan!.to, ctx);
 					await this.#chosen(id, plan!.from, ctx);
 					break;
@@ -232,7 +267,19 @@ class Fallback {
 		throw new Error("the chosen model was not applied in time");
 	}
 
-	/** A failure without an answer of its own, such as that of a compaction the request needed. */
+	/** Keeps that the plan's model is set from here now; `false`: something else is due. */
+	#setting(open: OpenHarness, id: ConversationId, ctx: WorkerCtx): Promise<boolean> {
+		return open.durable.commit(async (tx) => {
+			const state = await tx.doc(StateDoc, id);
+			const { plan, away } = plain(state);
+			if (plan === null || nextStep(state, await this.#factsIn(tx, id), Date.now()) !== "model") return false;
+			state.plan = { ...plan, set: true };
+			if (!plan.set) state.away = awayWith(away, plan);
+			return true;
+		}, ctx);
+	}
+
+	/** The failure of a summary that the request needed: no answer tells of it. */
 	async #armFromEnd(open: OpenHarness, id: ConversationId, task: number, detail: string, ctx: WorkerCtx): Promise<void> {
 		const at = Date.now();
 		await open.durable.commit(async (tx) => {
@@ -244,7 +291,8 @@ class Fallback {
 	}
 
 	/** Finds the next model for the armed failure and stores what happens with it. */
-	async #decide(open: OpenHarness, id: ConversationId, { armed, away, limits }: State, ctx: WorkerCtx): Promise<void> {
+	async #decide(open: OpenHarness, id: ConversationId, before: State, ctx: WorkerCtx): Promise<void> {
+		const { armed, away, limits } = before;
 		const { task, from, reset, unsure, at } = armed!;
 		const now = Date.now();
 		const settings = this.#settings.value;
@@ -253,6 +301,8 @@ class Fallback {
 		const main = known === undefined ? undefined : conversationId(known.main);
 		// A subagent's report does not name a model that its main agent found used up.
 		const others = name === undefined || main === undefined ? [] : (await this.#read(open, main, ctx)).state.limits;
+		const { facts: failure } = await this.#read(open, id, ctx);
+		const tried = [...triedIn(before, failure), { provider: from.provider, model: from.model }];
 		const { session, host } = this.#runtime.value;
 		const [usage, found] = await Promise.all([
 			currentUsage(session, true, host, ctx),
@@ -267,19 +317,24 @@ class Fallback {
 		const standing = standingOf(from, [], usage, now);
 		const resetsAt = reset ?? (standing.kind === "limited" ? (standing.until ?? null) : null);
 		const used = withLimit(limits, from, resetsAt ?? undefined, now);
-		const picked = pickNext(chain, [...used, ...others], usage, now);
+		const picked = pickNext(chain, [...used, ...others], usage, now, tried);
 		const [failed] = chainOf(from, [], rows);
 		const fromName = failed === undefined ? from.model : titleOf(failed, chain);
 
 		if (name !== undefined) {
-			const text = reportOf(name, fromName, resetsAt, picked);
-			const parent = main === undefined ? undefined : await open.durable.conversation(main, ctx);
+			// Whoever sent it its work, as with Pi Roam's own report. What a person wrote to it has no one to report to.
+			const first = { minEntryId: (failure.first ?? 0) as EntryId, order: "ascending" } as const;
+			const asked = await (await open.durable.conversation(id, ctx))?.entries(first, 1, undefined, ctx);
+			const author = failure.first === null ? undefined : inputAuthor(asked?.items[0]);
+			const sender = author?.kind !== "conversation" ? undefined : author.main ? main : conversationId(author.conversation);
+			const text = reportOf(name, fromName, resetsAt, picked, sender === main);
+			const parent = sender === undefined ? undefined : await open.durable.conversation(sender, ctx);
 			await open.durable.commit(async (tx) => {
 				const state = await tx.doc(StateDoc, id);
 				if (state.armed?.task !== task) return;
-				const author = { kind: "plugin", plugin: modelFallbackPlugin.name, name: "Model fallback" } as const;
+				const plugin = { kind: "plugin", plugin: modelFallbackPlugin.name, name: "Model fallback" } as const;
 				const requestId = `${modelFallbackPlugin.name}:${id}:${task}`;
-				await parent?.admit(tx, { ...inputDraft(author, text, []), whenBusy: "steer", requestId });
+				await parent?.admit(tx, { ...inputDraft(plugin, text, []), whenBusy: "steer", requestId });
 				state.armed = null;
 				if (!unsure) state.limits = used;
 			}, ctx);
@@ -300,9 +355,11 @@ class Fallback {
 			}
 			const to = picked.next.choice;
 			const names = { from: fromName, to: titleOf(picked.next, chain) };
-			state.plan = { task, from, to, names, reset: resetsAt, stops: facts.stops, at, offered: why !== undefined };
+			const until = used.find((each) => same(each, from))!.until;
+			state.plan = { task, from, to, names, reset: resetsAt, stops: facts.stops, at, offered: why !== undefined, set: false, until };
+			state.tried = { first: facts.first, models: tried };
+			this.#trying.add(id);
 			if (why !== undefined) await note(tx, id, { kind: "offer", ...names, reset: resetsAt, task, why });
-			else state.away = awayWith(plain(state).away, from, to);
 		}, ctx);
 	}
 
@@ -341,21 +398,26 @@ class Fallback {
 			const { plan } = plain(state);
 			state.armed = null;
 			state.plan = null;
-			if (plan !== null && !plan.offered && same(facts.choice, plan.to))
+			if (plan?.set && same(facts.choice, plan.to))
 				await note(tx, id, { kind: "switched", ...plan.names, reset: plan.reset, continued: false });
 		}, ctx);
 	}
 
 	/** Before a message starts a turn: back to the model a person chose, where its limit is over. */
 	async #beforeTurn(): Promise<void> {
-		// A change under way waits for Pi Roam to be ready itself.
-		await Promise.all(this.#conversations(false).map((id) => (this.#recovering.has(id) ? undefined : this.#goHome(id))));
+		const open = this.#harness.value;
+		if (open === undefined || open.closing) return;
+		// A change under way waits for Pi Roam to be ready itself, and a Stop of what runs must not wait for this.
+		const ids = this.#conversations(false).filter((id) => !this.#recovering.has(id));
+		const now = await Promise.all(ids.map((id) => this.#read(open, id, BACKGROUND_CONTEXT)));
+		this.#skipped = now.some(({ facts }) => facts.running);
+		if (!this.#skipped) await Promise.all(ids.map((id) => this.#goHome(id)));
 	}
 
 	#goHome(id: ConversationId): Promise<void> {
 		const under = this.#returning.get(id);
 		if (under !== undefined) return under;
-		const now = this.#root((ctx) => this.#home(id, ctx))
+		const now = this.#root((ctx) => this.#home(id, ctx), AbortSignal.timeout(HOME_MS))
 			.catch((error: unknown) => this.#report("returning to the first model", error))
 			.finally(() => this.#returning.delete(id));
 		this.#returning.set(id, now);
@@ -402,12 +464,19 @@ class Fallback {
 	/** Lets a turn after `at` look for the way home. */
 	#lookAgain(id: ConversationId, at: number): void {
 		this.#notBefore.set(id, at);
+		this.#schedule();
+	}
+
+	/** Waits for the first of the times in `#notBefore`. */
+	#schedule(): void {
 		clearTimeout(this.#timer);
+		if (this.#notBefore.size === 0) return;
 		const first = Math.min(...this.#notBefore.values());
 		const wait = Math.min(Math.max(first - Date.now(), 0) + 1000, TIMER_MAX_MS);
 		this.#timer = setTimeout(() => {
 			const now = Date.now();
 			for (const [each, time] of this.#notBefore) if (time <= now) this.#notBefore.delete(each);
+			this.#schedule();
 			this.#turn.set(this.#turn.value + 1);
 		}, wait);
 		this.#timer.unref();
@@ -436,7 +505,7 @@ class Fallback {
 		return [...keys].map(conversationId);
 	}
 
-	#read(open: OpenHarness, id: ConversationId, ctx: WorkerCtx): Promise<{ state: State; facts: Facts }> {
+	#read(open: OpenHarness, id: ConversationId, ctx: Context): Promise<{ state: State; facts: Facts }> {
 		return open.durable.commit(
 			async (tx) => ({ state: plain(await tx.doc(StateDoc, id)), facts: await this.#factsIn(tx, id) }),
 			ctx,
@@ -451,6 +520,7 @@ class Fallback {
 		return {
 			running: live.run !== undefined,
 			failure: live.runFailure?.taskId,
+			first: live.runFailure?.first ?? null,
 			limited: live.runFailure?.reason === "model_error" && isLimit(live.runFailure.detail),
 			stops: (await tx.doc(StopsDoc, id)).count,
 			choice: this.#choiceOf(id) ?? agent,
@@ -458,8 +528,8 @@ class Fallback {
 		};
 	}
 
-	#root(work: (ctx: WorkerCtx) => Promise<void>): Promise<void> {
-		return this.#runtime.value.host.root(work, withAbortSignal(this.#ended.signal, BACKGROUND_CONTEXT));
+	#root(work: (ctx: WorkerCtx) => Promise<void>, limit = this.#ended.signal): Promise<void> {
+		return this.#runtime.value.host.root(work, withAbortSignal(AbortSignal.any([this.#ended.signal, limit]), BACKGROUND_CONTEXT));
 	}
 
 	/** The worker stays while it changes a model. */
@@ -476,7 +546,18 @@ class Fallback {
 
 /** A copy of what is kept. A document read in a commit is a proxy, and so is each part of it: neither leaves the commit. */
 function plain(state: State): State {
-	return JSON.parse(JSON.stringify(state)) as State;
+	return { ...structuredClone(NOTHING), ...(JSON.parse(JSON.stringify(state)) as State) };
+}
+
+/** Whether an earlier attempt at the same request showed something, also one that a stopped worker left half done. */
+async function shownBefore(api: HookApi): Promise<boolean> {
+	const { items } = await api.entries({}, ATTEMPTS_MAX, undefined, BACKGROUND_CONTEXT);
+	for (const entry of items) {
+		const message = entry.kind === AssistantEntry.kind ? entry.model?.[0] : undefined;
+		if (message?.role !== "assistant" || (message.stopReason !== "error" && message.stopReason !== "aborted")) return false;
+		if (hasOutput(message.content)) return true;
+	}
+	return false;
 }
 
 function note(tx: Tx, id: ConversationId, data: Note) {
@@ -493,7 +574,7 @@ function titleOf({ choice, name, account }: Candidate, chain: readonly Candidate
  * What the main agent is told of a subagent that reached a limit, beside Pi Roam's own report of the failure, which can't
  * be added to. Nothing starts the subagent again but the main agent.
  */
-function reportOf(name: string, from: string, reset: number | null, picked: ReturnType<typeof pickNext>): string {
+function reportOf(name: string, from: string, reset: number | null, picked: ReturnType<typeof pickNext>, main: boolean): string {
 	const time = (ms: number) => new Date(ms).toISOString();
 	const resets = reset === null ? "" : `, which resets at ${time(reset)}`;
 	const first = `About the failure of subagent "${name}": ${from} has reached its usage limit${resets}. The subagent was not started again.`;
@@ -501,5 +582,7 @@ function reportOf(name: string, from: string, reset: number | null, picked: Retu
 		const earliest = picked.earliest === undefined ? "" : `; the earliest reset is at ${time(picked.earliest)}`;
 		return `${first} No other model of the model list can be used now${earliest}.`;
 	}
-	return `${first} The next model to use is ${JSON.stringify(picked.next.choice)}. To let the subagent go on, give it this model with pi__subagents__tools__update, then send it a message: what it finished is in its conversation. If it is archived, start a new one with this model.`;
+	const next = `${first} The next model to use is ${JSON.stringify(picked.next.choice)}.`;
+	if (!main) return `${next} Only the main agent can give the subagent another model.`;
+	return `${next} To let the subagent go on, give it this model with pi__subagents__tools__update, then send it a message: what it finished is in its conversation. If it is archived, start a new one with this model.`;
 }

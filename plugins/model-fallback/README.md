@@ -21,7 +21,8 @@ to continue with the next model. It also shows the button when the limit hit the
 a long conversation instead of an answer, or when the failure is older than 15 minutes, for example because the
 computer was off in between.
 
-Each model is tried once per limit. When none is left, the chat says so with the earliest reset that is known. When nobody
+Each model is tried once per limit, and once for the same piece of work until one answers, so that short limits can't take
+turns for ever. When none is left, the chat says so with the earliest reset that is known. When nobody
 says when a limit ends, the model is left alone for 10 minutes.
 
 A model you choose, a message you send and Stop always win, also while the change is under way. One gap is left: if you
@@ -33,7 +34,8 @@ A message that was already waiting behind the failed run is not lost: the next m
 ## The way back
 
 Before a message starts a new turn, the session returns to the model you had chosen, once its limit is over and its usage is
-below the limit again. It never changes during a turn. If you chose another model in the meantime, that one stays.
+below the limit again. It never changes during a turn, and not while another
+conversation of the session is working. If you chose another model in the meantime, that one stays.
 
 ## GPT reserve
 
@@ -45,8 +47,8 @@ nothing. A limit that a provider reports always counts.
 
 ## Subagents
 
-A subagent is not restarted. Beside Pi Roam's own report of the failure, the main agent is told when the limit resets and
-which model to use next, and decides itself.
+A subagent is not restarted. Beside Pi Roam's own report of the failure, the agent that sent it the work is told when the
+limit resets and which model to use next, and decides itself. What a person wrote to a subagent is reported to nobody.
 
 ## After a restart
 
