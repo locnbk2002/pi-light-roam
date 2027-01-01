@@ -34,7 +34,7 @@ export type Facts = {
 /** Whether the conversation still stands where the limit left it: no message, no Stop and no other choice came since. */
 export function stands(wait: Wait | null, failed: number, { running, failure, stops, choice, returned }: Facts): wait is Wait {
 	if (wait === null || wait.failed !== failed || running || failure !== failed || stops !== wait.stops) return false;
-	return same(choice, wait.from) || same(choice, returned);
+	return same(choice, returned ?? wait.from);
 }
 
 /** Whether both name one model of one account. */

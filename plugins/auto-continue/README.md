@@ -23,13 +23,14 @@ It looks 20 seconds after the failure, so that a change of the model comes first
 - One to three minutes after the reset. Each session has its own delay, so that those of one account do not start at once.
 - The reset comes from the provider's answer, else from the plugin `locbt.usage`. When neither knows it, the session tries after
   30 minutes, then after one, two and four hours.
-- When the model change found no usable model, the first reset of them all counts. The session then goes back to its first
-  model if that one is free, or the model change picks another one.
+- When the model change found no usable model and another model is free earlier, it looks then whether the model change went
+  back to the session's first model. If it did not, the session waits for the reset of its own model.
 - Before it goes on, it reads the usage again, which costs no request to a model. While a window is still used up, it waits for
   that reset.
 - After four tries without one answer of a model, it gives up. The chat says so, and a question in the Inbox lets you go on.
 
 A message, another model and **Stop** end the waiting. So does the button **Do not continue**.
+A message that was queued before the limit does not: the agent gets it first when the work goes on.
 
 ## Exactly once
 
