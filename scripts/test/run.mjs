@@ -6,6 +6,7 @@
 //   npm test -- sync mac-install                the files with one of these in their path
 //   npm test -- --test-concurrency=1            one file at a time
 //   npm test -- --test-name-pattern=guide       only cases with such a name
+import { execFileSync } from "node:child_process";
 import { globSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { run } from "node:test";
@@ -48,13 +49,35 @@ if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("--test-c
 console.log(`${files.length} files, ${concurrency} at a time (${MEMORY.toFixed(1)} GB)`);
 const hangs = Number(values.hangs ?? HANGS);
 
+/** The processes started from here, and from those. */
+function started() {
+	const all = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
+		.trim()
+		.split("\n")
+		.map((line) => line.trim().split(/\s+/).map(Number));
+	const found = [process.pid];
+	for (const parent of found) found.push(...all.filter(([, of]) => of === parent).map(([pid]) => pid));
+	return found.slice(1);
+}
+
 // Node ends a case after its time, but waits for ever for a file whose process does not end. No case takes longer than
-// `hangs`, so when none has ended for a good while longer, what still runs is stopped.
+// `hangs`, so when none has ended for a good while longer, what still runs is asked to stop, and killed if it does not.
 const stop = new AbortController();
 const watchdog = setTimeout(() => {
 	console.error(`No test ended for ${(hangs * 1.2) / 1000} seconds: the files still running are stopped`);
-	process.exitCode = 1;
+	// Listed now: a process whose parent has ended cannot be told from others.
+	const running = started();
 	stop.abort();
+	setTimeout(() => {
+		for (const pid of running) {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				// It has ended.
+			}
+		}
+		process.exit(1);
+	}, 5_000);
 }, hangs * 1.2);
 
 run({ files, concurrency, timeout: hangs, signal: stop.signal, testNamePatterns: values["test-name-pattern"] })
