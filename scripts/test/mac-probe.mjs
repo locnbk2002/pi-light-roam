@@ -53,8 +53,8 @@ const ours = async () => (await command("plugin-list")).plugins.filter(({ name }
 const tellPlugins = async () => {
 	for (const { name, switch: current } of await ours()) console.log(`${name}: ${current?.kind}${current?.kind === "free" ? ` ${current.on ? "on" : "off"}` : ""}`);
 };
-const switchPlugin = async (name, on) => {
-	const { ok, lines } = await command("plugin-switch", { plugins: [name], on });
+const switchPlugins = async (plugins, on) => {
+	const { ok, lines } = await command("plugin-switch", { plugins, on });
 	if (!ok) console.log(`not switched ${on ? "on" : "off"}: ${lines.join(" ")}`);
 };
 
@@ -182,7 +182,7 @@ const modes = {
 		await openWith(readFileSync(KEPT, "utf8"), sources);
 		await tellPlugins();
 		for (const on of [false, true]) {
-			await switchPlugin("locbt.models", on);
+			await switchPlugins(["locbt.models"], on);
 			console.log(`--- after switching ${on ? "on" : "off"}`);
 			await tellPlugins();
 		}
@@ -197,8 +197,13 @@ const modes = {
 	async switches(...sources) {
 		await openWith(mkdtempSync("/tmp/data-"), sources);
 		const optional = (await ours()).map(({ name }) => name).filter((name) => name !== "locbt.kit");
+		let before = [];
 		for (const off of [optional, ...optional.map((name) => [name]), []]) {
-			for (const name of optional) await switchPlugin(name, !off.includes(name));
+			// Only what changes, and together: Pi Roam builds and loads anew at each switch.
+			for (const [change, on] of [[off.filter((name) => !before.includes(name)), false], [before.filter((name) => !off.includes(name)), true]]) {
+				if (change.length > 0) await switchPlugins(change, on);
+			}
+			before = off;
 			console.log(`--- off: ${off.join(" ") || "none"}`);
 			await tellPlugins();
 			console.log((await agentWith([PROBE])).replaceAll("\n", " "));

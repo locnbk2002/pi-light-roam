@@ -16,9 +16,14 @@ let world: World;
 afterEach(() => world?.close());
 
 /** A world with `plugin` in a folder called `name`, beside the kit unless `kit` is none. */
-async function start(plugin: string, name: string, kit: "none" | "as it is" | "asks" = "as it is"): Promise<World> {
+async function start(
+	plugin: string,
+	name: string,
+	kit: "none" | "as it is" | "asks" = "as it is",
+	allBuiltIns = false,
+): Promise<World> {
 	world = await World.start({
-		allBuiltIns: true,
+		allBuiltIns,
 		plugins: async (folder) => {
 			await copyPlugin(plugin, join(folder, name));
 			if (kit === "none") return [join(folder, name)];
@@ -118,8 +123,8 @@ for (const name of ["a-judge", "z-judge"]) {
 	describe(`the judge in the folder ${name}, beside the kit`, { skip }, () => {
 		const call = async () => spawnCode({ name: "one", task: "Work as one.", model: await world.choice(CHILD) });
 
-		it("sets the level", async () => {
-			await start(JUDGE, name);
+		it("sets the level, also beside all of Pi Roam's own plugins", async () => {
+			await start(JUDGE, name, "as it is", true);
 			const { read, first } = await world.spawn(await world.session(), "one", { model: await world.choice(CHILD) });
 			assert.equal(first.level, "high");
 			assert.match(read, /one: high, chosen by claude-haiku-5-5/);

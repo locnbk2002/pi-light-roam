@@ -96,7 +96,7 @@ async function scene(files, text) {
 	const system = fileURLToPath(new URL("./mac-system.sh", import.meta.url));
 	const args = [...NAMESPACES, "sh", system, join(folder, "root"), join(REPO, "node_modules"), files, process.execPath, script];
 	const { error, stdout, stderr } = await new Promise((done) => {
-		const options = { encoding: "utf8", timeout: 110_000, maxBuffer: 16 * 1024 * 1024 };
+		const options = { encoding: "utf8", timeout: 280_000, maxBuffer: 16 * 1024 * 1024 };
 		execFile("unshare", args, options, (error, stdout, stderr) => done({ error, stdout, stderr })).stdin.end();
 	});
 	assert.ok(error === null && stdout.endsWith("THE END\n"), `ended with ${error?.signal ?? error?.code ?? 0}\n${stdout}\n${stderr}`);
@@ -494,15 +494,19 @@ describe("with the real kit and Pi Roam", { skip: skipReal, concurrency: AT_ONCE
 		`);
 	});
 
-	it("the gate answers the probe with this repository's plugins on, each one off, and all off, in both ways of installing", async () => {
-		await scene(files, `${GITHUB}
-			for way in github strict; do
-				if [ $way = github ]; then ends 0 probe switches $KIT_GIT $ROAM_GIT; says '^locbt.kit: free on'; else install; ends 0 probe switches $ROAM_GIT; says '^locbt.kit: required'; fi
+	const ways = {
+		"from GitHub": "ends 0 probe switches $KIT_GIT $ROAM_GIT; says '^locbt.kit: free on'",
+		"with the kit in the policy": "install; ends 0 probe switches $ROAM_GIT; says '^locbt.kit: required'",
+	};
+	for (const [way, probe] of Object.entries(ways)) {
+		it(`the gate answers the probe with this repository's plugins on, each one off, and all off, ${way}`, async () => {
+			await scene(files, `${GITHUB}
+				${probe}
 				same "$(grep -c '^--- off: ' /tmp/out)" ${plugins.length + 2}; same "$(grep -c 'The self-check found every part of the gate' /tmp/out)" ${plugins.length + 2}
 				for name in ${plugins.join(" ")}; do same "$(grep -c "^$name: free off" /tmp/out)" 2; same "$(grep -c "^$name: free on" /tmp/out)" ${plugins.length}; done
-			done
-		`);
-	});
+			`);
+		});
+	}
 
 	it("a model list survives when its plugin comes from the policy, Git, a folder and the policy again, and when it is switched off and on", async () => {
 		const list = '^list: .*"models":\\[.*"p-1".*"My account".*"model-1".*"high".*"p-2".*"roles":\\{"counsel":.*"model-2"';
