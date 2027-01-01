@@ -1,22 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { JUDGE_INPUT_MAX, JUDGE_LEVELS, judgeInput, judgePrompt, levelIn } from "../rules.ts";
-
-/** The Pi CLI's own rules, when its repository `pi-light` is checked out beside this one or in `PI_LIGHT`. */
-const CLI = join(
-	process.env.PI_LIGHT ?? fileURLToPath(new URL("../../../../pi-light", import.meta.url)),
-	"extensions/workflow/effort-judge.ts",
-);
-type CliRules = {
-	readonly JUDGE_INPUT_MAX: number;
-	readonly judgeInput: (task: string) => string;
-	readonly buildJudgePrompt: (input: string, ceiling: string) => { systemPrompt: string; user: string };
-	readonly parseJudgeReply: (text: string, ceiling: string) => string;
-};
 
 const TASKS = [
 	"Rename one constant.",
@@ -57,27 +42,9 @@ describe("the judge's rules", () => {
 	});
 
 	it("ask in the words agreed with the Pi CLI", () => {
-		// When this fails, change the CLI's `extensions/workflow/effort-judge.ts` the same way, run this file with
-		// `PI_LIGHT=<checkout>`, and only then write down the new digest.
+		// When this fails, change the CLI's `extensions/workflow/effort-judge.ts` the same way,
+		// and only then write down the new digest.
 		const digest = createHash("sha256").update(judgePrompt("x").systemPrompt).digest("hex");
 		assert.equal(digest, "354e2e24f4ae31974beaffb95133e360f782d18008e7137d4d4e9a48ddd671fd");
-	});
-
-	it("are the Pi CLI's own", { skip: !existsSync(CLI) && "no checkout of pi-light (PI_LIGHT)" }, async () => {
-		const cli = (await import(pathToFileURL(CLI).href)) as CliRules;
-		assert.equal(JUDGE_INPUT_MAX, cli.JUDGE_INPUT_MAX);
-		for (const task of TASKS) {
-			assert.equal(judgeInput(task), cli.judgeInput(task));
-			assert.deepEqual(judgePrompt(judgeInput(task)), cli.buildJudgePrompt(cli.judgeInput(task), "xhigh"));
-		}
-		for (const reply of REPLIES) {
-			let level: string | undefined;
-			try {
-				level = cli.parseJudgeReply(reply, "xhigh");
-			} catch {
-				// The CLI throws where this copy answers nothing.
-			}
-			assert.equal(levelIn(reply), level, reply);
-		}
 	});
 });

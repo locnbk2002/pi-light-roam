@@ -96,8 +96,8 @@ twice, and the second question would show the chosen level.
 do not exist once for both, because Pi Roam loads a plugin from its own repository without installing packages, and
 the CLI's file belongs to a package for another host.
 
-`test/rules.test.ts` keeps the copies together. A digest fails when the prompt changes here. With a checkout of `pi-light`
-beside this repository, or in `PI_LIGHT`, the test also compares both files. Always change both.
+`test/rules.test.ts` fails when the prompt changes here, as a reminder to change the CLI's file too. Nothing compares how
+the two files read a task and an answer, so always change both.
 
 ## Files
 

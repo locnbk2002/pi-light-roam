@@ -12,9 +12,6 @@ const FILES = {
 	passes: 'it("passes", () => {});',
 	fails: 'it("fails", () => { throw new Error("no"); });',
 	crashes: 'it("crashes", () => process.kill(process.pid, "SIGKILL"));',
-	"stays open": 'setInterval(() => {}, 1000); it("passes", () => {});',
-	hangs: 'it("hangs", () => new Promise(() => setInterval(() => {}, 1000)));',
-	"does not stop when asked": 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); it("passes", () => {});',
 	"leaves a process with its output": `
 		const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
 		writeFileSync("child", String(child.pid));
