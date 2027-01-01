@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.session-title",
+  "version": "0.0.0",
+  "title": "Session titles",
+  "description": "A small model names each session that still has its first message as its name, and keeps the title current. The start of what was asked goes to that model's provider.",
+  "icon": "title",
+  "requires": ["pi.harness", "pi.providers", "pi.sessions"]
+}

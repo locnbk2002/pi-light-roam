@@ -34,6 +34,9 @@ export type StandIn = {
 	stop(): Promise<void>;
 };
 
+/** How the questions to a small model begin: the judge's, and those of the plugin `session-title`, whose tests use this too. */
+const SMALL = /^You (?:classify a task|name a coding-agent session|keep the title of)/;
+
 type Body = { readonly model: string; readonly messages: readonly { readonly content?: unknown }[]; readonly reasoning_effort?: string };
 
 export async function standIn(): Promise<StandIn> {
@@ -50,7 +53,7 @@ export async function standIn(): Promise<StandIn> {
 		const { messages, ...rest } = JSON.parse(body) as Body;
 		const text = messages.map(({ content }) => (typeof content === "string" ? content : (JSON.stringify(content) ?? ""))).join("\n");
 		const sent: Sent = { model: rest.model, level: rest.reasoning_effort, text, rest };
-		if (text.startsWith("You classify a task")) {
+		if (SMALL.test(text)) {
 			judged.push(sent);
 			open += 1;
 			response.on("close", () => {
