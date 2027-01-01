@@ -74,12 +74,13 @@ const StateDoc = defineDoc<State>({
 });
 
 type Input = { readonly failed: number; readonly reset: number | null; readonly tries: number };
-type Plan = { tries: number; reset: number | null; noted: boolean };
+/** `alone`: the time of another model passed and no change came of it, so only the own model's reset counts. */
+type Plan = { tries: number; reset: number | null; noted: boolean; alone?: boolean };
 type Phase =
 	| ({ phase: "settle" } & Plan)
 	| ({ phase: "plan" } & Plan)
-	/** `others`: another model may be free by then, so the session's own need not be. */
-	| ({ phase: "due"; others: boolean } & Plan)
+	/** `early`: the model that is still at its limit then, while the model change may have another one. */
+	| ({ phase: "due"; early: Model | null } & Plan)
 	| { phase: "ask" }
 	| { phase: "answered"; request: RequestId };
 type Runtime = TaskRuntime<Input, Phase, null, object>;
@@ -108,9 +109,10 @@ const AUTHOR = { kind: "plugin", plugin: autoContinuePlugin.name, name: "Auto-co
 
 const GO_ON =
 	"A usage limit of the model stopped your last run before it was done. The limit should be over now. " +
-	"Go on with that work; if a person's message was waiting too, that one comes first. First look at what is done already: the results of finished tool calls are in this conversation, so do not " +
-	"make those calls again, and check the effect of a call that has no result before you repeat it. What waits for a person's answer " +
-	"or approval still waits for it.";
+	"Go on with that work; if a person's message was waiting too, that one comes first. " +
+	"First look at what is done already: the results of finished tool calls are in this conversation, so do not " +
+	"make those calls again, and check the effect of a call that has no result before you repeat it. " +
+	"What waits for a person's answer or approval still waits for it.";
 
 export default defineFacet((host) => {
 	const name = autoContinuePlugin.id("worker");
@@ -142,6 +144,8 @@ class Waiter {
 	readonly #runtime;
 	readonly #published;
 	readonly #waits = new Map<ConversationId, Wait>();
+	/** The conversations whose Stops are heard, each until its session closes. */
+	readonly #watched = new Map<ConversationId, OpenHarness>();
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#ended = false;
 	readonly task;
@@ -174,7 +178,11 @@ class Waiter {
 			abort: async (_task, runtime, context) => {
 				const model = await runtime.memo<string>(ASKING, context);
 				if (model !== undefined) await this.#withdraw(model, runtime, context);
-				await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+				await runtime.commit(async (tx) => {
+					await forget(tx, runtime.conversationId, runtime.taskId);
+					return { status: "terminal", outcome: { status: "aborted" } };
+				}, context);
+				await this.#publish(runtime.conversationId);
 			},
 		});
 		this.hooks = hook(GenerationTask, {
@@ -285,8 +293,8 @@ class Waiter {
 		const { choice, earliest } = before;
 		const own = plan.reset ?? (await this.#usedUp(choice, context));
 		const giveUp = tries >= TRIES_MAX;
-		// Whichever model is free first: the model change picks it once the work goes on.
-		const others = earliest !== undefined && (own === undefined || earliest < own);
+		// Another model may be free first, and the model change may go back to it then.
+		const others = plan.alone !== true && earliest !== undefined && (own === undefined || earliest < own);
 		const at = resumeAt(others ? earliest : own, tries, runtime.now(), `${this.#runtime.value.session} ${id}`);
 		const model = this.#nameOf(choice, runtime);
 		await runtime.commit(async (tx) => {
@@ -299,19 +307,25 @@ class Waiter {
 				return { status: "running", checkpoint: { phase: "ask" } };
 			}
 			if (!plan.noted) await note(tx, id, { kind: "waits", model, reset: own ?? null, task: failed });
-			const checkpoint = { phase: "due", others, tries, reset: null, noted: true } as const;
+			const due = others ? { early: choice, reset: own ?? null } : { early: null, reset: null };
+			const checkpoint = { phase: "due", ...due, tries, noted: true } as const;
 			return { status: "sleeping", until: at, signals: [Now.key(String(round))], checkpoint };
 		}, context);
 		await this.#publish(id);
 	}
 
 	/** The time has come, or a person pressed. */
-	async #due(input: Input, plan: Plan & { others: boolean }, pressed: boolean, runtime: Runtime, context: Context): Promise<void> {
+	async #due(input: Input, plan: Plan & { early: Model | null }, pressed: boolean, runtime: Runtime, context: Context): Promise<void> {
 		// The model change returns to the first model here, where that one is free again.
 		await this.#open()?.ready(context);
 		const now = await this.#read(runtime.conversationId, input.failed, context);
 		if (now === undefined) return this.#end(input, runtime, context);
-		const reset = pressed || plan.others ? undefined : await this.#usedUp(now.choice, context);
+		if (!pressed && plan.early !== null && same(now.choice, plan.early)) {
+			// Nothing changed the model, so the session waits for its own.
+			const checkpoint = { phase: "plan", tries: plan.tries, reset: plan.reset, noted: true, alone: true } as const;
+			return void (await runtime.commit(() => ({ status: "running", checkpoint }), context));
+		}
+		const reset = pressed ? undefined : await this.#usedUp(now.choice, context);
 		if (reset === undefined) return this.#goOn(input, pressed ? 0 : plan.tries + 1, runtime, context);
 		const checkpoint = { phase: "plan", tries: plan.tries + 1, reset, noted: true } as const;
 		await runtime.commit(() => ({ status: "running", checkpoint }), context);
@@ -370,16 +384,17 @@ class Waiter {
 				const { wait } = plainOf(state);
 				if (wait === null) return undefined;
 				const facts = await this.#facts(tx, id);
-				if (!when(wait, facts)) {
-					await adopt(tx, id, state, facts);
-					return undefined;
-				}
-				state.wait = null;
-				return wait.waiter;
+				if (when(wait, facts)) return wait.waiter;
+				await adopt(tx, id, state, facts);
+				return undefined;
 			}, BACKGROUND_CONTEXT);
+			if (waiter === undefined) return false;
+			// The task first: a worker that stops in between still finds the wait, and with it the task and its question.
+			const ended = await open.durable.abortTask(waiter as TaskId, BACKGROUND_CONTEXT);
+			await open.durable.commit((tx) => forget(tx, id, waiter), BACKGROUND_CONTEXT);
 			await this.#publish(id);
-			if (waiter !== undefined) await open.durable.abortTask(waiter as TaskId, BACKGROUND_CONTEXT);
-			return waiter !== undefined;
+			// "terminal": the work went on a moment before.
+			return ended === "marked";
 		});
 	}
 
@@ -457,11 +472,25 @@ class Waiter {
 		}
 	}
 
+	/** A Stop while it waits starts no run, so nothing else would tell of it. */
+	async #watchStops(id: ConversationId): Promise<void> {
+		const open = this.#open();
+		if (open === undefined || this.#watched.get(id) === open) return;
+		this.#watched.set(id, open);
+		// An observer may not call the session itself.
+		const advance = () => void setImmediate(() => this.#waits.has(id) && void this.#check(id));
+		const end = () => void this.#watched.delete(id);
+		if ((await open.durable.observeDoc(StopsDoc, id, { advance, end }, BACKGROUND_CONTEXT)) === undefined) end();
+	}
+
 	/** Shows the page what is stored now. */
 	async #publish(id: ConversationId): Promise<void> {
 		const wait = (await this.#open()?.durable.snapshot(StateDoc, id, BACKGROUND_CONTEXT))?.wait ?? null;
 		if (wait === null) this.#waits.delete(id);
-		else this.#waits.set(id, wait);
+		else {
+			this.#waits.set(id, wait);
+			await this.#watchStops(id);
+		}
 		if (this.#ended) return;
 		this.#published.set(
 			[...this.#waits].flatMap(([each, { failed, at }]) =>
@@ -495,6 +524,12 @@ class Waiter {
 function over(state: State, failed: number) {
 	if (state.wait?.failed === failed) state.wait = null;
 	return { status: "terminal", outcome: { status: "completed", result: null } } as const;
+}
+
+/** Forgets the wait of the task `waiter`. */
+async function forget(tx: Tx, id: ConversationId, waiter: number): Promise<void> {
+	const state = await tx.doc(StateDoc, id);
+	if (state.wait?.waiter === waiter) state.wait = null;
 }
 
 /** Waits with the model that the model change went back to, so that a person's later choice is told apart from it. */

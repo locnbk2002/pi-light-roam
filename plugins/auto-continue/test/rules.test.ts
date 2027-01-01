@@ -81,6 +81,7 @@ test("a message, a Stop, another choice and another failure end the waiting", ()
 	assert.equal(stands(wait, 7, other), false);
 	assert.equal(stands(wait, 7, { ...other, returned: other.choice }), true, "the model change went back to the first model");
 	assert.equal(stands(wait, 7, { ...other, returned: { provider: "a", model: "fable" } }), false, "a person chose after it went back");
+	assert.equal(stands(wait, 7, { ...facts, returned: { provider: "a", model: "fable" } }), false, "a person went back to the limited one");
 });
 
 const failed = (id: number, output = false): Seen => ({ id, read: true, answer: { ok: false, output } });
