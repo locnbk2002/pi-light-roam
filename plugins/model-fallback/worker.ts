@@ -235,6 +235,7 @@ class Fallback {
 		for (let count = 0; count < STEPS_MAX; count++) {
 			const { state, facts } = await this.#read(open, id, ctx);
 			const { plan } = state;
+			if (state.tried.models.length > 0) this.#trying.add(id);
 			switch (nextStep(state, facts, Date.now())) {
 				case "none":
 					if (state.away !== null || this.#skipped) {
@@ -317,7 +318,9 @@ class Fallback {
 		const standing = standingOf(from, [], usage, now);
 		const resetsAt = reset ?? (standing.kind === "limited" ? (standing.until ?? null) : null);
 		const used = withLimit(limits, from, resetsAt ?? undefined, now);
-		const picked = pickNext(chain, [...used, ...others], usage, now, tried);
+		// The way home is closed until then, also when it is not certain that its account is at a limit.
+		const closed = away === null ? [] : [{ ...away.home, until: away.until, exact: false }];
+		const picked = pickNext(chain, [...used, ...others, ...closed], usage, now, tried);
 		const [failed] = chainOf(from, [], rows);
 		const fromName = failed === undefined ? from.model : titleOf(failed, chain);
 
@@ -328,7 +331,9 @@ class Fallback {
 			const author = failure.first === null ? undefined : inputAuthor(asked?.items[0]);
 			const sender = author?.kind !== "conversation" ? undefined : author.main ? main : conversationId(author.conversation);
 			const text = reportOf(name, fromName, resetsAt, picked, sender === main);
-			const parent = sender === undefined ? undefined : await open.durable.conversation(sender, ctx);
+			// An archived one is done: a message would start it again.
+			const gone = sender !== undefined && known?.conversations.get(conversationKey(sender))?.archived === true;
+			const parent = sender === undefined || gone ? undefined : await open.durable.conversation(sender, ctx);
 			await open.durable.commit(async (tx) => {
 				const state = await tx.doc(StateDoc, id);
 				if (state.armed?.task !== task) return;
@@ -358,7 +363,6 @@ class Fallback {
 			const until = used.find((each) => same(each, from))!.until;
 			state.plan = { task, from, to, names, reset: resetsAt, stops: facts.stops, at, offered: why !== undefined, set: false, until };
 			state.tried = { first: facts.first, models: tried };
-			this.#trying.add(id);
 			if (why !== undefined) await note(tx, id, { kind: "offer", ...names, reset: resetsAt, task, why });
 		}, ctx);
 	}
@@ -553,6 +557,8 @@ function plain(state: State): State {
 async function shownBefore(api: HookApi): Promise<boolean> {
 	const { items } = await api.entries({}, ATTEMPTS_MAX, undefined, BACKGROUND_CONTEXT);
 	for (const entry of items) {
+		// What people only see says nothing about the request, except the note after which another model began.
+		if (entry.kind !== FallbackNote.kind && (entry.model === undefined || entry.model[0]?.role === "system")) continue;
 		const message = entry.kind === AssistantEntry.kind ? entry.model?.[0] : undefined;
 		if (message?.role !== "assistant" || (message.stopReason !== "error" && message.stopReason !== "aborted")) return false;
 		if (hasOutput(message.content)) return true;
