@@ -265,8 +265,9 @@ class Reader {
 		}
 	}
 
-	/** `listing` with up to `limit` more commits. */
-	async #after(listing: Listing, limit: number, way?: Way): Promise<Listing | "moved"> {
+	/** `listing` with up to `count` more commits, and no more than the `way` has left. */
+	async #after(listing: Listing, count: number, way?: Way): Promise<Listing | "moved"> {
+		const limit = Math.min(count, way?.left ?? count);
 		const ask = { ...this.#repo.at, ...this.#branches, mark: listing.state.mark, skip: listing.next!, limit };
 		// Counted as asked for: an answer without rows costs as much.
 		if (way !== undefined) way.left -= limit;

@@ -330,8 +330,18 @@ describe("on a desktop", () => {
 		await gitIn("long", "checkout", "--quiet", "--detach", "HEAD~21400");
 		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
 		await waitFor(() => assert.match(document.querySelector("header")?.textContent ?? "", /detached HEAD/));
+		await page.loaded();
+		const pages = () => page.calls.log.filter(({ method }) => method === "log");
+		const before = pages().length;
+		// Reading from the top again takes a part of a page, so what is left is no number of whole ones.
+		const first = page.calls.hold(GitGraph, "log");
 		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await first.made;
+		await gitIn("long", "tag", "moved");
+		first.release();
 		await page.screen.findByText(/^That commit is further down\./, undefined, { timeout: 60_000 });
+		const limits = pages().slice(before).map(({ args }) => (args[0] as { readonly limit: number }).limit);
+		assert.equal(limits.reduce((sum, limit) => sum + limit, 0), 20_000, limits.join(" "));
 		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
 		await page.screen.findByText("Commit 100", undefined, { timeout: 20_000 });
 	});
