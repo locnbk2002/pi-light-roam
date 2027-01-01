@@ -3,6 +3,7 @@
 import { bool, int, method, obj, Session, SessionId } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { modelFallbackPlugin } from "./plugin.ts";
+import type { Wait } from "./recovery.ts";
 
 /** The button under a failure after which the work did not go on by itself. */
 export const Recovery = modelFallbackPlugin.remote("recovery", {
@@ -21,7 +22,8 @@ export const Recovery = modelFallbackPlugin.remote("recovery", {
 /**
  * A line in the chat. `reset`: when the limit of `from` ends, in ms since 1970, if that is known.
  * - `switched`: the session runs on `to`; `continued`: and its work went on by itself.
- * - `offer`: it did not go on, and a person may let it; `output`: because the failed answer had begun already.
+ * - `offer`: it did not go on, and a person may let it; `why`: because the failed answer had begun already,
+ *   the failure is old, or it was the summary of the conversation that failed.
  * - `none`: no other model can be used now; `reset` is the earliest one known of all.
  * - `returned`: the session is back on `to`.
  */
@@ -33,7 +35,7 @@ export type Note =
 			readonly to: string;
 			readonly reset: number | null;
 			readonly task: number;
-			readonly output: boolean;
+			readonly why: Wait;
 	  }
 	| { readonly kind: "none"; readonly from: string; readonly reset: number | null }
 	| { readonly kind: "returned"; readonly to: string };

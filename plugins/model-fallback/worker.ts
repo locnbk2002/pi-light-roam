@@ -47,7 +47,7 @@ import { type Candidate, chainOf, type Choice, PAUSE_MS, pickNext, same, standin
 import { FallbackNote, type Note, Recovery } from "./contract.ts";
 import { hasOutput, isLimit, resetIn } from "./limits.ts";
 import { modelFallbackPlugin } from "./plugin.ts";
-import { awayWith, type Facts, homeStep, mayContinue, nextStep, NOTHING, type State } from "./recovery.ts";
+import { awayWith, type Facts, homeStep, nextStep, NOTHING, type State, waitOf } from "./recovery.ts";
 import { currentUsage } from "./usage.ts";
 
 type WorkerCtx = Ctx<PiRoamPrincipal>;
@@ -178,7 +178,7 @@ class Fallback {
 			const state = await tx.doc(StateDoc, api.conversationId);
 			const task = api.taskId;
 			const output = hasOutput(message.content) || (state.armed?.task === task && state.armed.output);
-			state.armed = { task, from, limit: isLimit(error), output, reset: resetIn(error, at) ?? null, stops, at };
+			state.armed = { task, from, limit: isLimit(error), output, unsure: false, reset: resetIn(error, at) ?? null, stops, at };
 		}, BACKGROUND_CONTEXT);
 	}
 
@@ -239,13 +239,13 @@ class Fallback {
 			const state = await tx.doc(StateDoc, id);
 			const { failure, stops, choice } = await this.#factsIn(tx, id);
 			if (state.armed?.task === task || state.plan?.task === task || failure !== task || choice === undefined) return;
-			state.armed = { task, from: { ...choice }, limit: true, output: false, reset: resetIn(detail, at) ?? null, stops, at };
+			state.armed = { task, from: { ...choice }, limit: true, output: false, unsure: true, reset: resetIn(detail, at) ?? null, stops, at };
 		}, ctx);
 	}
 
 	/** Finds the next model for the armed failure and stores what happens with it. */
 	async #decide(open: OpenHarness, id: ConversationId, { armed, away, limits }: State, ctx: WorkerCtx): Promise<void> {
-		const { task, from, reset, output, at } = armed!;
+		const { task, from, reset, unsure, at } = armed!;
 		const now = Date.now();
 		const settings = this.#settings.value;
 		const known = settings?.known === true ? settings : undefined;
@@ -281,7 +281,7 @@ class Fallback {
 				const requestId = `${modelFallbackPlugin.name}:${id}:${task}`;
 				await parent?.admit(tx, { ...inputDraft(author, text, []), whenBusy: "steer", requestId });
 				state.armed = null;
-				state.limits = used;
+				if (!unsure) state.limits = used;
 			}, ctx);
 			return;
 		}
@@ -290,18 +290,18 @@ class Fallback {
 			const state = await tx.doc(StateDoc, id);
 			const facts = await this.#factsIn(tx, id);
 			if (state.armed?.task !== task || nextStep(state, facts, Date.now()) !== "decide") return;
-			const offered = !mayContinue(state.armed, now);
+			const why = waitOf(state.armed, now);
 			state.armed = null;
 			state.plan = null;
-			state.limits = used;
+			if (!unsure) state.limits = used;
 			if (picked.next === undefined) {
 				await note(tx, id, { kind: "none", from: fromName, reset: picked.earliest ?? null });
 				return;
 			}
 			const to = picked.next.choice;
 			const names = { from: fromName, to: titleOf(picked.next, chain) };
-			state.plan = { task, from, to, names, reset: resetsAt, stops: facts.stops, at, offered };
-			if (offered) await note(tx, id, { kind: "offer", ...names, reset: resetsAt, task, output });
+			state.plan = { task, from, to, names, reset: resetsAt, stops: facts.stops, at, offered: why !== undefined };
+			if (why !== undefined) await note(tx, id, { kind: "offer", ...names, reset: resetsAt, task, why });
 			else state.away = awayWith(plain(state).away, from, to);
 		}, ctx);
 	}
@@ -313,7 +313,7 @@ class Fallback {
 			const { plan } = plain(state);
 			if (plan === null || nextStep(state, await this.#factsIn(tx, id), Date.now()) !== "late") return;
 			state.plan = { ...plan, offered: true };
-			await note(tx, id, { kind: "offer", ...plan.names, reset: plan.reset, task: plan.task, output: false });
+			await note(tx, id, { kind: "offer", ...plan.names, reset: plan.reset, task: plan.task, why: "late" });
 		}, ctx);
 	}
 
@@ -451,6 +451,7 @@ class Fallback {
 		return {
 			running: live.run !== undefined,
 			failure: live.runFailure?.taskId,
+			limited: live.runFailure?.reason === "model_error" && isLimit(live.runFailure.detail),
 			stops: (await tx.doc(StopsDoc, id)).count,
 			choice: this.#choiceOf(id) ?? agent,
 			agent,

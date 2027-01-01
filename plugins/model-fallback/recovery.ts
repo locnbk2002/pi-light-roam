@@ -16,6 +16,8 @@ export type Armed = {
 	limit: boolean;
 	/** Whether any failed answer of this task showed text or asked for a tool. */
 	output: boolean;
+	/** Whether the request never went out, because the summary it needed failed: which model that was is not certain. */
+	unsure: boolean;
 	/** When the limit ends, if the provider said so. */
 	reset: number | null;
 	/** How often the conversation had been stopped by then. */
@@ -51,6 +53,8 @@ export type Facts = {
 	readonly running: boolean;
 	/** The task of the run that failed last, until the next run starts. */
 	readonly failure: number | undefined;
+	/** Whether that failure, as Pi Roam recorded it, is a limit. */
+	readonly limited: boolean;
 	readonly stops: number;
 	/** The model chosen for the conversation. */
 	readonly choice: Choice | undefined;
@@ -75,7 +79,7 @@ export type Step =
 	| "over";
 
 export function nextStep({ armed, plan }: Pick<State, "armed" | "plan">, facts: Facts, now: number): Step {
-	if (armed?.limit && facts.failure === armed.task && !facts.running)
+	if (armed?.limit && facts.limited && facts.failure === armed.task && !facts.running)
 		return facts.stops === armed.stops && same(facts.choice, armed.from) ? "decide" : "over";
 	if (plan === null) return "none";
 	if (facts.running || facts.failure !== plan.task) return "over";
@@ -89,9 +93,14 @@ export function nextStep({ armed, plan }: Pick<State, "armed" | "plan">, facts: 
 /** How old a failure may be for the work to go on by itself: a session opened a day later waits for a press. */
 const FRESH_MS = 15 * 60_000;
 
-/** Whether the work goes on without asking: never after output, which the same request would bring a second time. */
-export function mayContinue({ output, at }: Pick<Armed, "output" | "at">, now: number): boolean {
-	return !output && isFresh(at, now);
+/** Why the work waits for a person: `begun`, after output, which the same request would bring a second time. */
+export type Wait = "begun" | "late" | "unsure";
+
+/** Why the work does not go on by itself; `undefined`: it does. */
+export function waitOf({ output, unsure, at }: Pick<Armed, "output" | "unsure" | "at">, now: number): Wait | undefined {
+	if (output) return "begun";
+	if (unsure) return "unsure";
+	return isFresh(at, now) ? undefined : "late";
 }
 
 function isFresh(at: number, now: number): boolean {
