@@ -116,7 +116,5 @@ Looked at on 2027-01-01, with Pi Roam 1.12:
 ## Test it
 
 ```sh
-npm test                                   # Git's output, the lines, and the server with real repositories
-npm run test:page                          # the pane, on a desktop and a phone
-PI_ROAM_BROWSER_TESTS=1 npm test           # also the whole page, with an agent's turn; needs CHROMIUM_BIN
+npm test                                   # Git's output and the lines
 ```

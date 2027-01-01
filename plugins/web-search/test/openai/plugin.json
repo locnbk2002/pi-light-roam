@@ -1,8 +1,0 @@
-{
-  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-  "name": "locbt.web-search-test-openai",
-  "version": "0.0.0",
-  "title": "Stand-in for OpenAI",
-  "description": "For the tests of the web search: a model provider that says it is OpenAI's and sends its requests to an address of the test.",
-  "requires": ["pi.harness", "pi.providers"]
-}
