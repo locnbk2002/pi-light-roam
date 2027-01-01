@@ -3,11 +3,11 @@
 # It lives in user, mount, process and network namespaces and is gone when this script ends. /etc/pi, where Pi Roam looks
 # on Linux, is a link to the folder it uses on macOS.
 #
-#   unshare --map-root-user --map-auto --mount --pid --net --fork sh mac-system.sh <empty folder> <node_modules> <files> <node>
+#   unshare --map-root-user --map-auto --mount --pid --net --fork sh mac-system.sh <empty folder> <node_modules> <files> <node> <scene>
 #
-# <files> holds the folders kit and roam (Git checkouts of the user) and scene.sh, which runs as root.
+# <files> holds the folders kit and roam (Git checkouts of the user). <scene> is a script that runs as root.
 set -eu
-root=$1 modules=$2 files=$3 node=$4
+root=$1 modules=$2 files=$3 node=$4 scene=$5
 here=$(cd "$(dirname "$0")" && pwd -P)
 
 ip link set lo up
@@ -37,7 +37,8 @@ ln -s /srv "$runtime/pi-roam"
 ln -s "../../Library/Application Support/Pi" home/user/.local/share/pi
 cp -r "$files/kit" home/user/.pi/agent/git/github.com/locnbk2002/pi-light-kit
 cp -r "$files/roam" home/user/pi-light-roam
-cp "$files/scene.sh" "$here/mac-probe.mjs" srv/
+cp "$scene" srv/scene.sh
+cp "$here/mac-probe.mjs" srv/
 # The models plugin's contract, with which the probe changes a list as a person does.
 cp -r "$files/roam/plugins/models" srv/models
 chown -R 1000:1000 home/user
