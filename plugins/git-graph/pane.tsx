@@ -22,7 +22,7 @@ import { ConversationPicker, useConversationLocation } from "@earendil-works/pi-
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BranchPanel, FindPanel } from "./choose.tsx";
-import { CommitList, type Entry, entriesOf, type ListHandle } from "./commit-list.tsx";
+import { CommitList, type Entry, entriesOf, type Goal, type ListHandle } from "./commit-list.tsx";
 import { GitGraph, type Repository, WORKING } from "./contract.ts";
 import { Details } from "./details.tsx";
 import styles from "./git-graph.module.css";
@@ -181,6 +181,8 @@ export function RepositoryGraph({
 	const [comparing, setComparing] = useState<string>();
 	/** What became of the way to a commit, while there is something to say. */
 	const [way, setWay] = useState<"looking" | Reached>();
+	/** Where the last way led. */
+	const [goal, setGoal] = useState<Goal>();
 	const going = useRef<AbortController>(undefined);
 	const view = useRef<HTMLDivElement>(null);
 	const details = useRef<HTMLElement>(null);
@@ -190,6 +192,7 @@ export function RepositoryGraph({
 	const stay = useCallback(() => {
 		going.current?.abort();
 		setWay(undefined);
+		setGoal(undefined);
 	}, []);
 	const lost = () => {
 		setPicked(undefined);
@@ -220,7 +223,7 @@ export function RepositoryGraph({
 		const reached = await until(hash, way.signal);
 		if (way.signal.aborted) return;
 		setWay(reached === "there" ? undefined : reached);
-		if (reached === "there") list.current?.show(hash);
+		if (reached === "there") setGoal({ key: hash });
 	};
 	/** Shows commit `hash`: its details at once, and its row once it is loaded. */
 	const goTo = (hash: string) => {
@@ -333,6 +336,7 @@ export function RepositoryGraph({
 					) : (
 						<CommitList
 							entries={entries}
+							goal={goal}
 							handle={list}
 							loading={loading}
 							more={listing.next !== undefined}

@@ -41,10 +41,11 @@ export function entriesOf({ rows, state, head }: Listing): Entry[] {
 	return [{ kind: "working", key: WORKING, parents, changes: state.changes }, ...entries];
 }
 
+/** An entry to bring into sight: a new object each time the person goes to one. */
+export type Goal = { readonly key: string };
+
 /** What the pane asks of the list. */
 export type ListHandle = {
-	/** Brings entry `key` into sight. */
-	show(key: string): void;
 	focus(): void;
 	/** Whether the details are over it. */
 	covered(): boolean;
@@ -66,6 +67,7 @@ export function CommitList({
 	entries,
 	picked,
 	start,
+	goal,
 	more,
 	loading,
 	onMore,
@@ -76,6 +78,7 @@ export function CommitList({
 	readonly picked: Picked | undefined;
 	/** The entry a comparison starts from, while the other one is chosen. */
 	readonly start: string | undefined;
+	readonly goal: Goal | undefined;
 	readonly more: boolean;
 	readonly loading: boolean;
 	readonly onMore: () => void;
@@ -125,17 +128,19 @@ export function CommitList({
 		if (moved !== element.scrollTop) element.scrollTop = moved;
 	}, [entries, height]);
 
+	// Once for each goal, when its row is drawn: that may be later than the goal is known.
+	const reached = useRef<Goal>(undefined);
+	useLayoutEffect(() => {
+		if (goal === undefined || reached.current === goal) return;
+		const at = entries.findIndex(({ key }) => key === goal.key);
+		if (at === -1) return;
+		reached.current = goal;
+		const element = scroller.current!;
+		element.scrollTop = at * height - element.clientHeight / 3;
+		setActive(goal.key);
+	}, [goal, entries, height]);
+
 	useImperativeHandle(handle, () => ({
-		show: (key) => {
-			// After the rows this is about are drawn.
-			requestAnimationFrame(() => {
-				const element = scroller.current;
-				const at = reading.current?.entries.findIndex((entry) => entry.key === key) ?? -1;
-				if (element === null || at === -1) return;
-				element.scrollTop = at * reading.current!.height - element.clientHeight / 3;
-				setActive(key);
-			});
-		},
 		focus: () => scroller.current?.focus({ preventScroll: true }),
 		covered: () => scroller.current?.checkVisibility({ visibilityProperty: true }) === false,
 	}));
