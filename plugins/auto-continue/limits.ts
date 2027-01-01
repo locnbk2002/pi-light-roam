@@ -17,8 +17,8 @@ const LIMIT = new RegExp(
 	"i",
 );
 
-/** What money ends and time does not. Some providers also speak of billing at a limit that resets, and then say when. */
-const PAID = /credit|billing|insufficient.?(?:quota|funds|balance)|out of budget|usage_not_included|payment/i;
+/** What money or an admin ends and time does not. Some providers also speak of billing at a limit that resets, and then say when. */
+const PAID = /individual.?usage.?limit|credit|billing|insufficient.?(?:quota|funds|balance)|out of budget|usage_not_included|payment/i;
 
 /** Whether a model that failed with `message` reached a limit that ends by itself. */
 export function isResetLimit(message: string | undefined): boolean {

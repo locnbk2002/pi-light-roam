@@ -26,6 +26,7 @@ test("only a limit that resets by itself is waited for", () => {
 		"Your credit balance is too low to access the API",
 		"429 You exceeded your current quota, please check your plan and billing details",
 		"insufficient_quota",
+		"429 subscription_sharing_workplace_individual_usage_limit_exceeded",
 	])
 		assert.equal(isResetLimit(message), false, String(message));
 });
@@ -67,8 +68,8 @@ test("a limit that comes back at once is not run into again at once", () => {
 
 test("a message, a Stop, another choice and another failure end the waiting", () => {
 	const opus = { provider: "a", model: "opus" };
-	const wait: Wait = { failed: 7, from: opus, stops: 2, last: 40, waiter: 9, at: NOW };
-	const facts: Facts = { running: false, failure: 7, stops: 2, choice: opus, returned: false };
+	const wait: Wait = { failed: 7, from: opus, stops: 2, last: 40, waiter: 9, round: 1, at: NOW };
+	const facts: Facts = { running: false, failure: 7, stops: 2, choice: opus, returned: undefined };
 	assert.equal(stands(wait, 7, facts), true);
 	assert.equal(stands(null, 7, facts), false, "it was cancelled, or went on already");
 	assert.equal(stands({ ...wait, failed: 8 }, 7, facts), false, "a newer wait took its place");
@@ -78,19 +79,18 @@ test("a message, a Stop, another choice and another failure end the waiting", ()
 	assert.equal(stands(wait, 7, { ...facts, stops: 3 }), false);
 	const other = { ...facts, choice: { provider: "b", model: "opus" } };
 	assert.equal(stands(wait, 7, other), false);
-	assert.equal(stands(wait, 7, { ...other, returned: true }), true, "the model change went back to the first model");
+	assert.equal(stands(wait, 7, { ...other, returned: other.choice }), true, "the model change went back to the first model");
+	assert.equal(stands(wait, 7, { ...other, returned: { provider: "a", model: "fable" } }), false, "a person chose after it went back");
 });
 
-const failed = (id: number, output = false): Seen => ({ id, read: true, answer: { ok: false, output, at: NOW + id } });
-const answered = (id: number): Seen => ({ id, read: true, answer: { ok: true, output: true, at: NOW + id } });
+const failed = (id: number, output = false): Seen => ({ id, read: true, answer: { ok: false, output } });
+const answered = (id: number): Seen => ({ id, read: true, answer: { ok: true, output: true } });
 const input = (id: number): Seen => ({ id, read: true });
 const shown = (id: number): Seen => ({ id, read: false });
 
 test("output counts for the failed request only, over all its attempts", () => {
 	assert.equal(attemptsIn([shown(5), failed(4), failed(3, true), input(2)], 2).output, true);
 	assert.equal(attemptsIn([failed(4), input(3), answered(2), input(1)], 1).output, false, "a finished tool call before it");
-	assert.equal(attemptsIn([failed(4), failed(3), input(2)], 2).at, NOW + 4);
-	assert.equal(attemptsIn([input(2)], 2).at, undefined, "a summary failed: no answer tells when");
 	assert.equal(hasOutput([{ type: "thinking" }, { type: "text", text: " " }]), false);
 	assert.equal(hasOutput([{ type: "toolCall" }]), true);
 });
@@ -103,8 +103,11 @@ test("only an answer since the run began is progress", () => {
 
 test("what the model change left standing is read from its notes", () => {
 	const kind = "locbt.model-fallback.note";
-	assert.deepEqual(fallbackIn([{ kind: "pi.user" }]), { earliest: undefined, returned: false });
-	assert.deepEqual(fallbackIn([{ kind, data: { kind: "none", from: "A", reset: NOW } }]), { earliest: NOW, returned: false });
-	assert.deepEqual(fallbackIn([{ kind, data: { kind: "none", from: "A", reset: null } }]), { earliest: undefined, returned: false });
-	assert.deepEqual(fallbackIn([{ kind, data: { kind: "returned", to: "A" } }]), { earliest: undefined, returned: true });
+	assert.deepEqual(fallbackIn([{ kind: "pi.user" }]), { earliest: undefined, returned: undefined });
+	assert.deepEqual(fallbackIn([{ kind, data: { kind: "none", from: "A", reset: NOW } }]), { earliest: NOW, returned: undefined });
+	assert.deepEqual(fallbackIn([{ kind, data: { kind: "none", from: "A", reset: null } }]), { earliest: undefined, returned: undefined });
+	assert.deepEqual(fallbackIn([{ kind, data: { kind: "returned", to: "A", model: { provider: "a", model: "opus" } } }]), {
+		earliest: undefined,
+		returned: { provider: "a", model: "opus" },
+	});
 });
