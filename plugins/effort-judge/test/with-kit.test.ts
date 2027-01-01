@@ -18,6 +18,7 @@ afterEach(() => world?.close());
 /** A world with `plugin` in a folder called `name`, beside the kit unless `kit` is none. */
 async function start(plugin: string, name: string, kit: "none" | "as it is" | "asks" = "as it is"): Promise<World> {
 	world = await World.start({
+		allBuiltIns: true,
 		plugins: async (folder) => {
 			await copyPlugin(plugin, join(folder, name));
 			if (kit === "none") return [join(folder, name)];

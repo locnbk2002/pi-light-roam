@@ -34,6 +34,7 @@ import {
 	testModelProvider,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
+import { UNUSED_BUILT_INS } from "../../../scripts/test/unused-built-ins.ts";
 import { ModelListKind } from "../../models/contract.ts";
 import { OpenaiKind } from "./openai/contract.ts";
 
@@ -94,7 +95,12 @@ export class World {
 			process.env.HOME = await world.newFolder("home");
 			world.server = await testServer(
 				// Each session has a process of its own. The finished ones end soon, or a file with many needs gigabytes.
-				{ idleMs: 2_000, plugins: [OPENAI, ...(models ? [MODELS] : []), TEST_MODEL_PROVIDER] },
+				{
+					idleMs: 2_000,
+					plugins: [OPENAI, ...(models ? [MODELS] : []), TEST_MODEL_PROVIDER],
+					// The real kit is tried beside all of Pi Roam's own plugins, as it is used.
+					leaveOut: kit === undefined || kit === GATE ? UNUSED_BUILT_INS : [],
+				},
 				context,
 			);
 			world.owner = await machineOwner(world.server, context);

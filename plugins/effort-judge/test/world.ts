@@ -24,6 +24,7 @@ import { type ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/provi
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionSpend, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner as machineOwner, type PagePerson, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { UNUSED_BUILT_INS } from "../../../scripts/test/unused-built-ins.ts";
 import { ModelListKind, type ModelListValue } from "../../models/contract.ts";
 import { ProviderKind } from "./provider-kind/contract.ts";
 import { type StandIn, standIn } from "./stand-in.ts";
@@ -53,6 +54,8 @@ export type WorldOptions = {
 	readonly plugins?: readonly string[] | ((folder: string) => Promise<readonly string[]>);
 	/** The models of the judges' provider; none: there is no such provider. */
 	readonly judges?: readonly string[];
+	/** Whether all of Pi Roam's own plugins are there, not only those that matter here. */
+	readonly allBuiltIns?: boolean;
 	/** A plugin that can be switched off, as an owner's own one can; those under test can not. */
 	readonly switchable?: string;
 	/** Further providers from `models.json`, with their models. */
@@ -69,7 +72,7 @@ export class World {
 	#folders: string[] = [];
 	#home = process.env.HOME;
 
-	static async start({ plugins = [JUDGE], judges = ["claude-haiku-5-5"], providers = {}, switchable }: WorldOptions = {}): Promise<World> {
+	static async start({ plugins = [JUDGE], judges = ["claude-haiku-5-5"], providers = {}, switchable, allBuiltIns = false }: WorldOptions = {}): Promise<World> {
 		const world = new World();
 		try {
 			world.models = await standIn();
@@ -83,7 +86,8 @@ export class World {
 			const provider = join(folder, "provider-kind");
 			await copyPlugin(PROVIDER, provider);
 			const ours = typeof plugins === "function" ? await plugins(folder) : plugins;
-			world.server = await testServer({ plugins: [...ours, provider], dataDir: world.#dataDir, idleMs: 60_000 }, context);
+			const leaveOut = allBuiltIns ? [] : UNUSED_BUILT_INS;
+			world.server = await testServer({ plugins: [...ours, provider], leaveOut, dataDir: world.#dataDir, idleMs: 60_000 }, context);
 			if (switchable !== undefined) {
 				await symlink(switchable, join(world.server.userRoot, basename(switchable)));
 				await world.server.apply(context);
