@@ -70,16 +70,24 @@ export async function accountOf(
 	const ref = await asProvider({ workspace: PI_WORKSPACE, thing: provider }, ctx);
 	const { providerType, method: signedInBy, status } = ref.info.value;
 	const known = Object.hasOwn(SERVICES, providerType) ? SERVICES[providerType] : undefined;
-	if (known === undefined) return { service: "other", outcome: { kind: "no-usage" } };
+	if (known === undefined) {
+		// Pi Roam's other ChatGPT sign-in. It is made for another address, and how to read its usage is not known.
+		if (providerType === "openai" && signedInBy === "oauth") {
+			return { service: "chatgpt", outcome: { kind: "failed", why: "unreadable" } };
+		}
+		return { service: "other", outcome: { kind: "no-usage" } };
+	}
 	const { service, address } = known;
-	// A key is paid by use and has no such limits.
-	if (signedInBy !== "oauth") return { service, outcome: { kind: "no-usage" } };
 	const failed = (why: "sign-in" | "own-settings" | "unreachable"): Found => ({
 		service,
 		outcome: { kind: "failed", why },
 	});
 	const { authorize } = ref;
-	if (status === "signInAgain" || authorize === undefined) return failed("sign-in");
+	// First: an account whose sign-in was removed looks like one with a key.
+	if (status === "signInAgain") return failed("sign-in");
+	// A key is paid by use and has no such limits.
+	if (signedInBy !== "oauth") return { service, outcome: { kind: "no-usage" } };
+	if (authorize === undefined) return failed("sign-in");
 
 	const signIn = async () => {
 		try {

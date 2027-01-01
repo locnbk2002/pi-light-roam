@@ -104,8 +104,6 @@ function serveReader(host: FacetHost<PiRoamPrincipal>): void {
 		const runtime = self.registry(ServerRuntime);
 		const asProvider = thingAs(self, ModelProvider);
 		const readings = self.writable(kept);
-		// After an update of this plugin the object still has its readings, and this code none yet.
-		kept = { ...readings.value, ...kept };
 		const running = new Map<ProviderId, Promise<void>>();
 
 		const readOne = async (provider: ProviderId, session: SessionId): Promise<void> => {

@@ -23,6 +23,7 @@ export const messages = usagePlugin.messages({
 		startedAgain: (percent: number) => `Started again since. It was ${percent} %.`,
 		noReset: "No reset reported",
 		limitReached: "The provider takes no requests now: a limit is reached.",
+		limitWasReached: "A limit was reached when this was read.",
 
 		readAt: (when: string) => `Read at ${when}`,
 		outOfDate: (when: string) => `Out of date: read at ${when}`,
@@ -32,7 +33,7 @@ export const messages = usagePlugin.messages({
 		signIn: "The sign-in is missing or no longer valid. Sign in again in Settings, at the model provider.",
 		refused: "The provider refused to tell the usage. It is asked again later.",
 		unreachable: "The provider could not be reached.",
-		unreadable: "The provider's answer was not understood.",
+		unreadable: "The usage can't be read: the answer was not understood, or there is no known way to ask for it.",
 		ownSettings: "This provider is set up with an address of its own, so its usage is not read.",
 
 		chipFiveHour: (percent: number) => `5 h ${percent} %`,

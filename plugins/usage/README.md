@@ -15,7 +15,7 @@ Each account says when its numbers were read. **Read again** reads them now.
 | It says | That means |
 |---|---|
 | Out of date | The numbers could not be read again for 12 minutes or more. They are those of the time shown |
-| Usage unknown | Nothing could be read. The line below says why |
+| Usage unknown | Nothing could be read. The line below says why. It is always so for the provider **OpenAI** with a ChatGPT sign-in; **OpenAI Codex** can be read |
 | This account reports no usage | It signs in with an API key, or belongs to another provider |
 | Not reported | The provider's answer has no such limit |
 | Started again since | The limit's reset is over since the numbers were read, so the percentage is no longer true |
