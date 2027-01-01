@@ -33,7 +33,7 @@ export const messages = usagePlugin.messages({
 		refused: "The provider refused to tell the usage. It is asked again later.",
 		unreachable: "The provider could not be reached.",
 		unreadable: "The provider's answer was not understood.",
-		ownSettings: "This provider has an address, headers or models of its own, so its usage is not read.",
+		ownSettings: "This provider is set up with an address of its own, so its usage is not read.",
 
 		chipFiveHour: (percent: number) => `5 h ${percent} %`,
 		chipWeek: (percent: number) => `week ${percent} %`,

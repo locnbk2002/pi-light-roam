@@ -59,7 +59,8 @@ export function claudeSaid(body: unknown): Said | undefined {
 	const windows: UsageWindow[] = [];
 	let known = false;
 	for (const [key, value] of Object.entries(answer)) {
-		const family = /^seven_day_([a-z][a-z0-9]*)$/.exec(key)?.[1];
+		// Other keys of this form are no models, but other products and things without a public name.
+		const family = /^seven_day_(opus|sonnet)$/.exec(key)?.[1];
 		if (key !== "five_hour" && key !== "seven_day" && family === undefined) continue;
 		known = true;
 		const limit = record(value);
