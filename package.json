@@ -26,7 +26,7 @@
     ]
   },
   "scripts": {
-    "test": "node --disable-warning=ExperimentalWarning --import ./scripts/test/no-network.mjs --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"plugins/*/test/*.test.ts\" \"scripts/test/*.test.mjs\"",
+    "test": "node --disable-warning=ExperimentalWarning --import ./scripts/test/no-network.mjs --import @earendil-works/pi-roam/v1/testing/register scripts/test/run.mjs",
     "test:page": "node --disable-warning=ExperimentalWarning --import ./scripts/test/no-network.mjs --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"plugins/*/test/*.test.tsx\"",
     "check": "tsc -p . && pi-roam plugin check ."
   },
