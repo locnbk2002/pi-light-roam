@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "locbt.cli-sync",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"title": "CLI sync",
 	"description": "Keeps the sessions of the pi CLI and Pi Roam in step on this device, so you can go on in either one.",
 	"icon": "terminal",
