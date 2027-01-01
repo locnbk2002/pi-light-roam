@@ -1,10 +1,24 @@
 // What the chip says of an account. Pure.
 
 import type { AccountUsage, UsageWindow } from "./contract.ts";
+import { OLD_MS } from "./readings.ts";
 
 /** Whether `window` started again since it was read: its percentage is then no longer true. */
 export function startedAgain({ resetsAt }: UsageWindow, now: number): boolean {
 	return resetsAt !== null && resetsAt <= now;
+}
+
+/**
+ * `account` as it is at `now`: a page that lost its connection keeps the last state it was told, which gets old, too.
+ */
+export function asOf(account: AccountUsage, now: number): AccountUsage {
+	const old = account.state === "current" && account.readAt !== null && now - account.readAt >= OLD_MS;
+	return old ? { ...account, state: "out-of-date" } : account;
+}
+
+/** Whether the provider still takes no requests, as far as `account` says: not after a limit started again. */
+export function limitHolds({ limitReached, state, windows }: AccountUsage, now: number): boolean {
+	return limitReached && state === "current" && !windows.some((window) => startedAgain(window, now));
 }
 
 /** From how much on a limit is shown as nearly used up, in percent. */
@@ -15,12 +29,13 @@ export type Chip =
 	| { readonly kind: "unknown" | "old" | "limit" }
 	| { readonly kind: "percents"; readonly fiveHour?: number; readonly week?: number; readonly nearly: boolean };
 
-/** The chip of `account` for a session on `model`; `undefined` when there is nothing to say. */
-export function chipOf(account: AccountUsage | undefined, model: string, now: number): Chip | undefined {
-	if (account === undefined || account.state === "no-usage") return undefined;
+/** The chip of the account `known` for a session on `model`; `undefined` when there is nothing to say. */
+export function chipOf(known: AccountUsage | undefined, model: string, now: number): Chip | undefined {
+	if (known === undefined || known.state === "no-usage") return undefined;
+	const account = asOf(known, now);
 	if (account.state === "unknown") return { kind: "unknown" };
 	if (account.state === "out-of-date") return { kind: "old" };
-	if (account.limitReached) return { kind: "limit" };
+	if (limitHolds(account, now)) return { kind: "limit" };
 	const most = (length: UsageWindow["window"]) => {
 		const percents = account.windows
 			.filter((window) => window.window === length && !startedAgain(window, now) && limits(window, model))

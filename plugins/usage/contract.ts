@@ -55,7 +55,7 @@ export type UsageState = Static<typeof UsageState>;
  * - `sign-in`: the account has no valid sign-in; a person signs in again.
  * - `refused`: the provider refused the request, or asked to wait.
  * - `unreachable`: no answer, or an error of the provider.
- * - `unreadable`: an answer that is not understood.
+ * - `unreadable`: an answer that is not understood, or an account whose usage there is no known way to ask for.
  * - `own-settings`: the provider is set up in Pi Roam with an address of its own, so its sign-in is not sent.
  */
 export const UsageFailure = oneOf("sign-in", "refused", "unreachable", "unreadable", "own-settings");
@@ -90,7 +90,10 @@ export const SessionUsage = usagePlugin.remote("session-usage", {
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: {
-		/** Whether the accounts are known and none of them waits to be read: what is there is the newest there is. */
+		/**
+		 * Whether the accounts are known and each was read lately, or failed to be. It stays so while one is read again as
+		 * usual: what is there is a few minutes old at most, or its `state` and `why` say otherwise.
+		 */
 		complete: bool(),
 		/** An account is missing until its first reading ended, well or not. */
 		accounts: arr(AccountUsage),

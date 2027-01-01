@@ -8,7 +8,7 @@ import { ErrorLine, NotAvailable, useAction, useHeld, useMessages } from "@earen
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type AccountUsage, SessionUsage, type UsageFailure, type UsageWindow } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { NEARLY, startedAgain } from "./shown.ts";
+import { asOf, limitHolds, NEARLY, startedAgain } from "./shown.ts";
 import styles from "./usage.module.css";
 import { useNow } from "./use-now.ts";
 
@@ -65,7 +65,7 @@ function Accounts({
 			{accounts.length === 0 ? <Note>{t(complete ? "none" : "loading")}</Note> : null}
 			{ordered.map((account) => (
 				<Account
-					account={account}
+					account={asOf(account, now)}
 					key={account.provider}
 					name={nameOf(account.provider) ?? (account.service === "other" ? "" : t(account.service))}
 					now={now}
@@ -108,7 +108,7 @@ function Account({
 			{state === "no-usage" ? <Note>{t("noUsage")}</Note> : null}
 			{state === "unknown" ? <Text>{t("unknown")}</Text> : null}
 			{why === null ? null : <Note>{t(WHY[why])}</Note>}
-			{limitReached ? <Text>{t("limitReached")}</Text> : null}
+			{limitReached ? <Text>{t(limitHolds(account, now) ? "limitReached" : "limitWasReached")}</Text> : null}
 			{readAt === null ? null : (
 				<>
 					{whole("five-hour") ? null : <Missing label={t("fiveHour")} />}

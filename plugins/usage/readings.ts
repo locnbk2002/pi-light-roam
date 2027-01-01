@@ -141,8 +141,8 @@ export function chatgptAccountOf(token: string): string | undefined {
 /** What a refusal with `status` means. `retryAfter` is its header: seconds, or a date. */
 export function failureOf(status: number, retryAfter: string | null, now: number): Outcome {
 	if (status === 401) return { kind: "failed", why: "sign-in" };
-	if (status >= 500) return { kind: "failed", why: "unreachable" };
 	const asked = retryAfter === null ? Number.NaN : Number(retryAfter) * 1000 || Date.parse(retryAfter) - now;
+	if (status >= 500 && !(asked > 0)) return { kind: "failed", why: "unreachable" };
 	return { kind: "failed", why: "refused", ...(asked > 0 ? { waitMs: asked } : {}) };
 }
 

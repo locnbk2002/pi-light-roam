@@ -79,6 +79,8 @@ describe("when an account is read again", () => {
 		const dated = afterReading(undefined, "claude", failureOf(429, new Date(NOW + 90 * MINUTE).toUTCString(), NOW), NOW);
 		assert.equal(dated.nextAt, NOW + 90 * MINUTE);
 		assert.equal(afterReading(undefined, "claude", failureOf(403, null, NOW), NOW).nextAt, NOW + 10 * MINUTE);
+		assert.deepEqual(failureOf(503, "60", NOW), { kind: "failed", why: "refused", waitMs: MINUTE });
+		assert.deepEqual(failureOf(503, null, NOW), { kind: "failed", why: "unreachable" });
 		assert.deepEqual(failureOf(401, null, NOW), { kind: "failed", why: "sign-in" });
 	});
 });
@@ -106,7 +108,11 @@ describe("what others are told", () => {
 		const body = { ...LIMITS, seven_day_opus: { utilization: 90 } };
 		const usage = usageAt(ME, afterReading(undefined, "claude", good(body), NOW), NOW);
 		assert.deepEqual(chipOf(usage, "claude-opus-5-6", NOW), { kind: "percents", fiveHour: 35, week: 90, nearly: true });
-		assert.deepEqual(chipOf(usage, "claude-sonnet-5", RESET), { kind: "percents", week: 12, nearly: false });
+		assert.deepEqual(chipOf({ ...usage, readAt: RESET as typeof usage.readAt }, "claude-sonnet-5", RESET), { kind: "percents", week: 12, nearly: false });
 		assert.deepEqual(chipOf(usageAt(ME, read, NOW + OLD_MS), "claude-sonnet-5", NOW), { kind: "old" });
+		assert.deepEqual(chipOf(usage, "claude-sonnet-5", NOW + OLD_MS), { kind: "old" }, "a page without a connection");
+		const full = { ...usage, limitReached: true, readAt: RESET as typeof usage.readAt };
+		assert.deepEqual(chipOf(full, "claude-sonnet-5", RESET - 1), { kind: "limit" });
+		assert.equal(chipOf(full, "claude-sonnet-5", RESET)?.kind, "percents", "the limit started again");
 	});
 });
