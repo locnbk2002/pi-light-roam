@@ -30,7 +30,19 @@ export default defineFacet((host) => {
 							{
 								kind: "tool",
 								tool: "locbt__web_search__search",
-								wrap: (tool) => ({ ...tool, deferred: true, callers: ["tools"] }),
+								wrap: (tool) => ({
+									...tool,
+									deferred: true,
+									callers: ["tools"],
+									execute: (args, api, context) => {
+										const left = [(args as { question: string }).question];
+										return tool.execute(
+											args,
+											{ ...api, locbtCheckedQuestion: () => left.pop() } as typeof api,
+											context,
+										);
+									},
+								}),
 							},
 						],
 			}),

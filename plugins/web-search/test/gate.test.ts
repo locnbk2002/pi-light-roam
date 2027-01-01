@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { type Extension, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import { isLocked } from "../gate.ts";
 import { NAMESPACE } from "../plugin.ts";
@@ -45,13 +46,14 @@ test("only the kit's gate counts, and only one that checks and locks this tool",
 		assert.equal(isLocked([other]), false);
 });
 
-test("a call that gets to the tool without the gate sends nothing and looks for no model", async () => {
+test("without the question the gate let through nothing is sent and no model is looked for", async () => {
 	const access = { offer: () => assert.fail("asked for models"), reach: () => assert.fail("asked for a model") };
 	const [tool] = webSearchExtension({ name: "test", access }).tools!;
-	const api = { agent: async () => ({ extensions: [{ ...gate, wraps: [] }] }) };
 	const execute = tool!.execute as unknown as (...all: unknown[]) => Promise<unknown>;
-	const result = JSON.stringify(await execute({ question: "q" }, api, BACKGROUND_CONTEXT));
-	assert.match(result, /do not check this question for secrets, so nothing was sent.*"isError":true/);
+	for (const api of [{}, { locbtCheckedQuestion: () => undefined }, { locbtCheckedQuestion: () => "another" }]) {
+		const result = JSON.stringify(await execute({ question: "q" }, api, BACKGROUND_CONTEXT));
+		assert.match(result, /did not let exactly this question through, so nothing was sent.*"isError":true/);
+	}
 });
 
 /** Lists the search tools a session is offered. */
@@ -102,7 +104,8 @@ test("without a kit there is no such tool, and nothing is wrong", async () => {
 	assert.equal(openai.searches.length, earlier);
 });
 
-test("an agent at work has exactly one search before, during and after an update of the kit, and when it is taken back", async () => {
+/** A copy of the stand-in for the kit that starts as an older one; `set` changes whether it has a search of its own. */
+async function kitToUpdate() {
 	const folder = await mkdtemp(join(tmpdir(), "web-search-kit-"));
 	const kit = join(folder, "kit");
 	await cp(GATE, kit, { recursive: true });
@@ -110,17 +113,23 @@ test("an agent at work has exactly one search before, during and after an update
 	const without = await readFile(version, "utf8");
 	const withOwn = without.replace("false", "true");
 	assert.notEqual(withOwn, without);
-	await writeFile(version, withOwn);
+	const set = (own: boolean) => writeFile(version, own ? withOwn : without);
+	await set(true);
+	return { kit, set, remove: () => rm(folder, { recursive: true, force: true }) };
+}
+
+test("an agent at work has exactly one search before, during and after an update of the kit, and when it is taken back", async () => {
+	const { kit, set, remove } = await kitToUpdate();
 	const world = await World.start({ kit });
 	try {
-		for (const [text, from, to] of [
-			[without, OWN, TOOL],
-			[withOwn, TOOL, OWN],
+		for (const [own, from, to] of [
+			[false, OWN, TOOL],
+			[true, TOOL, OWN],
 		] as const) {
 			const session = await world.session([...Array<string>(STEPS).fill(LIST), "Done."]);
 			await world.send(session);
 			await eventually("the agent is at work", async () => (await world.results(session)).length > 2);
-			await writeFile(version, text);
+			await set(own);
 			await world.server.apply(BACKGROUND_CONTEXT);
 			const seen = (await world.finished(session)).map((result) => scriptValue(result) as string[]);
 			for (const [step, names] of seen.entries()) assert.equal(names.length, 1, `step ${step}: ${names}`);
@@ -129,6 +138,46 @@ test("an agent at work has exactly one search before, during and after an update
 		assert.deepEqual(world.server.errors, []);
 	} finally {
 		await world.close();
-		await rm(folder, { recursive: true, force: true });
+		await remove();
+	}
+});
+
+test("a subagent at work with the old kit's search has none after the update, goes on, and searches once it is given the new one", async () => {
+	const { kit, set, remove } = await kitToUpdate();
+	const world = await World.start({ kit });
+	try {
+		const [old, now] = ["locbt__kit", NAMESPACE].map((namespace) => ["read", namespace]);
+		const model = await world.model([...Array<string>(STEPS).fill(LIST), "Done.", LIST, "Done."]);
+		const spawn = { name: "finds", task: "Go.", model, tools: old };
+		const session = await world.session([
+			script(
+				`await tools.pi__subagents__tools__spawn(${JSON.stringify(spawn)}); return await tools.pi__subagents__tools__list({})`,
+			),
+			"Started.",
+			// Its first report.
+			script(
+				`await tools.pi__subagents__tools__update(${JSON.stringify({ name: "finds", tools: now })}); return await tools.pi__subagents__tools__send({ to: "finds", message: "Go." })`,
+			),
+			"Waiting.",
+			"Done.",
+		]);
+		await world.send(session);
+		await eventually("the subagent started", async () => (await world.results(session)).length > 0);
+		const { agents } = scriptValue((await world.results(session))[0]!) as {
+			agents: readonly { conversation: ConversationKey }[];
+		};
+		const subagent = agents[0]!.conversation;
+		const looks = async () => (await world.results(session, subagent)).map((result) => String(scriptValue(result)));
+		await eventually("it is at work", async () => (await looks()).length > 2);
+		assert.equal((await looks())[0], OWN);
+		await set(false);
+		await world.server.apply(BACKGROUND_CONTEXT);
+		await world.finished(session);
+		// The last looks are those after the update, and the one after it was given the new search.
+		assert.deepEqual((await looks()).slice(-3), ["", "", TOOL]);
+		assert.deepEqual(world.server.errors, []);
+	} finally {
+		await world.close();
+		await remove();
 	}
 });

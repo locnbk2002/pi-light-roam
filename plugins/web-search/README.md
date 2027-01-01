@@ -47,9 +47,9 @@ The check is not in this plugin, because an agent may change this plugin's files
 give by themselves. The kit's files the gate refuses to every agent. A question to a person for each search would not help
 either: people would stop reading it, and automatic approvals would answer it.
 
-This plugin only sees to it that the gate is there. It registers a tool that nobody can use, and the gate's lock opens it.
-Before each search it looks again whether the calling agent has that gate. Without the kit, or with one that does not know
-the tool, it offers nothing and sends nothing.
+This plugin registers a tool that nobody can use, and the gate's lock opens it. The lock also gives it the checked
+question, once, and it sends no other. So nothing goes out when another plugin changes a question on its way or asks it
+twice. Without the kit, or with one that does not know the tool, it offers nothing and sends nothing.
 
 What this does not do:
 
@@ -57,8 +57,8 @@ What this does not do:
   network without any tool call, so a changed version of this plugin, or any other plugin, could send anything. The only
   thing in the way is the kit's question before plugin code changes or runs, and **with automatic approvals nobody is
   asked**.
-- **It trusts names.** Another plugin can register a tool of the same name, or pass for the gate. That again is code
-  somebody let in, and it could send anything without this.
+- **It trusts other plugins.** One can register a tool of the same name, pass for the gate, or wrap this tool and pretend
+  that its own question was the checked one. That again is code somebody let in, and it could send anything without this.
 - **The check finds what looks like a key, a token or a password.** Private text without such a sign passes.
 
 ## Moving over from the kit's own search
@@ -73,9 +73,13 @@ Up to 0.15.0 the kit had this search itself, as `locbt__kit__web_search`.
 | 0.16.0 or newer | 0.1.0 or newer | this plugin's search |
 
 Pi Roam updates the two repositories separately, so the order matters: **update pi-light-roam first, then the kit**. This
-plugin is on once it is there, and takes over together with the new kit. In this order there are never two searches and
-never none, also for an agent at work. In the other order there is none until pi-light-roam is updated too. To go back,
-take the old kit first; this plugin steps back by itself.
+plugin is on once it is there, and takes over together with the new kit. In this order a main agent never has two searches
+and never none, also while it works. In the other order there is none until pi-light-roam is updated too. To go back, take
+the old kit first; this plugin steps back by itself.
+
+**A subagent from before the update loses the search**, if it was given `locbt__kit`. It reads that it has none and works
+on. To search again it needs `locbt__web_search` from the main agent, or the main agent starts a new one. Going back it is
+the other way round.
 
 A script that runs during the update may still call the old name. That call fails, and the agent's next one has the new
 name.

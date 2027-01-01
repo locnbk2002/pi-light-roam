@@ -20,6 +20,7 @@ const SECRET = `sk-${"a1B2c3D4".repeat(6)}`;
 
 /** Top folders of a checkout that are no part of an installed kit. */
 const LEFT_OUT = new Set(["node_modules", ".git", "plans"]);
+const installed = (path: string) => !LEFT_OUT.has(relative(KIT, path).split("/")[0]!);
 
 const searches = (question: string) => script(`return await tools.${NAME}(${JSON.stringify({ question })})`);
 
@@ -31,7 +32,7 @@ describe(`beside the real kit, which has ${isOld ? "a search of its own" : "none
 		openai = await standIn();
 		folder = await mkdtemp(join(tmpdir(), "web-search-kit-"));
 		const kit = join(folder, "pi-light-kit");
-		await cp(KIT, kit, { recursive: true, filter: (path) => !LEFT_OUT.has(relative(KIT, path).split("/")[0]!) });
+		await cp(KIT, kit, { recursive: true, filter: installed });
 		world = await World.start({ kit });
 		await world.openai(openai.address, "OpenAI");
 		await world.modelList(world.project, { models: [{ provider: "OpenAI", model: "gpt-two" }], roles: {} });
@@ -75,3 +76,39 @@ describe(`beside the real kit, which has ${isOld ? "a search of its own" : "none
 		assert.equal(openai.searches.length, earlier + 1);
 	});
 });
+
+// Another plugin's wrapper runs inside the kit's lock when that plugin comes before the kit, and outside when after it.
+for (const wrapper of ["a-wrapper", "z-wrapper"]) {
+	test(
+		`what a plugin ${wrapper < "kit" ? "before" : "after"} the kit changes in a question, or asks twice, is not sent`,
+		{
+			skip: skip || (isOld && "the kit's own search checks by itself"),
+		},
+		async () => {
+			const openai = await standIn();
+			const folder = await mkdtemp(join(tmpdir(), "web-search-kit-"));
+			const kit = join(folder, "pi-light-kit");
+			await cp(KIT, kit, { recursive: true, filter: installed });
+			const world = await World.start({ kit, wrapper });
+			try {
+				await world.openai(openai.address, "OpenAI");
+				await world.modelList(world.project, { models: [{ provider: "OpenAI", model: "gpt-two" }], roles: {} });
+				const questions = ["What is new?", "Change me", "Ask me twice"];
+				const [same, changed, twice] = await world.run(questions.map(searches));
+				assert.equal(same!.isError, false, same!.text);
+				assert.match(changed!.text, /did not let exactly this question through|another plugin changed the call/);
+				assert.match(twice!.text, /did not let exactly this question through|this call was not checked/);
+				assert.deepEqual(
+					openai.searches.map(
+						({ body }) => /What is new\?|Changed|Change me|Ask me twice/.exec(JSON.stringify(body))?.[0],
+					),
+					["What is new?", "Ask me twice"],
+				);
+			} finally {
+				await world.close();
+				await openai.stop();
+				await rm(folder, { recursive: true, force: true });
+			}
+		},
+	);
+}

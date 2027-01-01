@@ -3,8 +3,8 @@
 //
 // An agent gives only the question. The model, the rules, the time and the length come from here and from people.
 //
-// The gate of pi-light-kit has checked the question for secrets when a call gets here (`gate.ts`). For an agent without
-// that gate nothing is sent.
+// The gate of pi-light-kit has checked the question for secrets when a call gets here (`gate.ts`), and gives the tool that
+// question once. Nothing else is sent, and nothing without that gate.
 //
 // Nothing runs on a machine, so it works for every agent, wherever that one works.
 //
@@ -15,7 +15,6 @@ import { type Context, obj, str } from "@earendil-works/pi-roam/v1";
 import { defineExtension, type Extension } from "@earendil-works/pi-roam/v1/worker";
 import { defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { within } from "./deadline.ts";
-import { isLocked } from "./gate.ts";
 import { chooseModel, ROLE } from "./model-choice.ts";
 import { TOOL } from "./plugin.ts";
 import type { SearchAccess } from "./provider.ts";
@@ -29,7 +28,7 @@ const SETUP_MS = 15_000;
 const TEXTS: Readonly<Record<Failure | "unchecked" | "setup" | "no_model" | "chosen_model" | "own_settings", string>> =
 	{
 		unchecked:
-			"The guards of pi-light-kit do not check this question for secrets, so nothing was sent. Do not try again. Tell the person.",
+			"The guards of pi-light-kit did not let exactly this question through, so nothing was sent. Another plugin may have changed it or asked it twice. Do not try again. Tell the person.",
 		setup: "Pi Roam did not say which models there are. Nothing was sent. Try once more at most, then tell the person.",
 		no_model: `No OpenAI model that can search is there for this session. Do not try again. Tell the person: this session's agents need an OpenAI provider, and a model of it as the session's model or in the place's model list. "Chat Latest" does not count.`,
 		chosen_model: `The model chosen for searches (role \`${ROLE}\` in the place's model list) cannot search: it has to be a model of an OpenAI provider that this session's agents may use, and not "Chat Latest". Do not try again. Tell the person.`,
@@ -75,7 +74,9 @@ export function webSearchExtension({
 				parameters: obj({ question: str() }),
 				structuredOutputSchema: str(),
 				execute: async ({ question }, api, context) => {
-					if (!isLocked((await api.agent(context)).extensions)) return failed(TEXTS.unchecked);
+					// From the gate's lock. Another plugin's wrapper in between may have changed the question or asked before.
+					const { locbtCheckedQuestion: checked } = api as { readonly locbtCheckedQuestion?: () => unknown };
+					if (checked?.() !== question) return failed(TEXTS.unchecked);
 					const way = await within(SETUP_MS, context, (limited) => wayFor(access, api, limited)).catch(
 						() => "setup" as const,
 					);

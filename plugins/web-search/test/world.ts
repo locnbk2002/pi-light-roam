@@ -21,7 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ControlPlugins } from "@earendil-works/pi-roam/v1/control";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -42,6 +42,7 @@ const folderOf = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const WEB_SEARCH = folderOf("../");
 const MODELS = folderOf("../../models/");
 const OPENAI = folderOf("./openai");
+const WRAPPER = folderOf("./wrapper");
 /** A stand-in for the kit's gate; see gate/worker.ts. */
 export const GATE = folderOf("./gate");
 
@@ -74,13 +75,18 @@ export class World {
 	readonly #folders: string[] = [];
 	readonly #home = process.env.HOME;
 
-	/** `kit`: the folder of the kit beside it, if any; `models`: whether the model lists are installed. */
+	/**
+	 * `kit`: the folder of the kit beside it, if any; `models`: whether the model lists are installed; `wrapper`: the
+	 * folder name another plugin that wraps the search is installed under, which decides whether it comes before the kit.
+	 */
 	static async start({
 		kit,
 		models = true,
+		wrapper,
 	}: {
 		readonly kit?: string;
 		readonly models?: boolean;
+		readonly wrapper?: string;
 	} = {}): Promise<World> {
 		const world = new World();
 		try {
@@ -95,6 +101,7 @@ export class World {
 			world.project = await world.newProject("Work");
 			// Where a person installs them, so that they can be switched off.
 			if (kit !== undefined) await symlink(kit, join(world.server.userRoot, "kit"));
+			if (wrapper !== undefined) await symlink(WRAPPER, join(world.server.userRoot, wrapper));
 			// Without its tests: Pi Roam takes no plugin that has another one, such as a stand-in, inside its folder.
 			const installed = join(await world.newFolder("installed"), "web-search");
 			await cp(WEB_SEARCH, installed, {
@@ -203,10 +210,14 @@ export class World {
 		return this.finished(session);
 	}
 
-	/** Every tool result the session's agent got so far, in order. */
-	results(session: SessionId): Promise<readonly Result[]> {
+	/** Every tool result the session's agent got so far, in order; `subagent`: of that one. */
+	results(session: SessionId, subagent?: ConversationKey): Promise<readonly Result[]> {
 		return this.asOwner(async (ctx) => {
-			const read = withTicks(await this.main(session, ctx), "read")!;
+			const agent =
+				subagent === undefined
+					? await this.main(session, ctx)
+					: await ctx.get(AgentConversation, { session, conversation: subagent });
+			const read = withTicks(agent, "read")!;
 			return resultsOf(await until(read.view, (now) => now !== null, ctx));
 		});
 	}
