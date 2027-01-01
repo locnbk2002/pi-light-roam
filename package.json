@@ -21,7 +21,8 @@
       "plugins/session-title",
       "plugins/pull-requests",
       "plugins/ask-user",
-      "plugins/usage"
+      "plugins/usage",
+      "plugins/model-fallback"
     ]
   },
   "pi": {

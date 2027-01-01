@@ -1,0 +1,104 @@
+// The steps from a limit to the work going on, each one safe to repeat after a crash. Pure: the worker reads the facts,
+// asks here for the next step, does that one step, and asks again.
+//
+// What is kept is one document per conversation. `armed` is written before Pi Roam commits the failure, so the intent is
+// never lost between the two. The last step, the continuation, is stored in one commit with the plan's removal: it
+// happens once or not at all.
+
+import { type Choice, type Limit, same } from "./choose.ts";
+
+/** A request failed because of a limit. Its run may still try again or end. */
+export type Armed = {
+	/** The task of the request, which the run's failure names. */
+	task: number;
+	from: Choice;
+	/** Whether the failed answer showed text or asked for a tool. */
+	output: boolean;
+	/** When the limit ends, if the provider said so. */
+	reset: number | null;
+	/** How often the conversation had been stopped by then. */
+	stops: number;
+	at: number;
+};
+
+/** The change to another model for the failure of `task`. `offered`: it waits for a person's press. */
+export type Plan = {
+	task: number;
+	from: Choice;
+	to: Choice;
+	names: { from: string; to: string };
+	reset: number | null;
+	stops: number;
+	offered: boolean;
+};
+
+export type State = {
+	armed: Armed | null;
+	plan: Plan | null;
+	/** The model a person chose, while the session is on another one because of a limit. */
+	away: { home: Choice; model: Choice } | null;
+	limits: Limit[];
+};
+
+export const NOTHING: State = { armed: null, plan: null, away: null, limits: [] };
+
+/** What is so now. */
+export type Facts = {
+	readonly running: boolean;
+	/** The task of the run that failed last, until the next run starts. */
+	readonly failure: number | undefined;
+	readonly stops: number;
+	/** The model chosen for the conversation. */
+	readonly choice: Choice | undefined;
+	/** The model its next request goes to: the choice, once Pi Roam applied it. */
+	readonly agent: Pick<Choice, "provider" | "model"> | undefined;
+};
+
+export type Step =
+	/** Nothing to do, or not yet. */
+	| "none"
+	/** Find the next model and store the plan. */
+	| "decide"
+	/** Choose the plan's model. */
+	| "model"
+	/** Wait until Pi Roam applied it. */
+	| "apply"
+	/** Start the run again and remove the plan, in one commit. */
+	| "continue"
+	/** A person's message, choice or Stop came first: forget it. */
+	| "over";
+
+export function nextStep({ armed, plan }: Pick<State, "armed" | "plan">, facts: Facts): Step {
+	if (armed !== null && facts.failure === armed.task && !facts.running)
+		return facts.stops === armed.stops && same(facts.choice, armed.from) ? "decide" : "over";
+	if (plan === null) return "none";
+	if (facts.running || facts.failure !== plan.task) return "over";
+	if (plan.offered) return "none";
+	if (facts.stops !== plan.stops) return "over";
+	if (same(facts.choice, plan.to)) return same(facts.agent, plan.to) ? "continue" : "apply";
+	return same(facts.choice, plan.from) ? "model" : "over";
+}
+
+/** How old a failure may be for the work to go on by itself: a session opened a day later waits for a press. */
+const FRESH_MS = 15 * 60_000;
+
+/** Whether the work goes on without asking: never after output, which the same request would bring a second time. */
+export function mayContinue({ output, at }: Pick<Armed, "output" | "at">, now: number): boolean {
+	return !output && now - at < FRESH_MS;
+}
+
+/** Where the session is away from once it runs on `to`; `null`: it is at home. */
+export function awayWith(away: State["away"], from: Choice, to: Choice): State["away"] {
+	const home = away !== null && same(away.model, from) ? away.home : from;
+	return same(home, to) ? null : { home, model: to };
+}
+
+/**
+ * Whether the session may look for its way home now, at the start of a turn; `forget`: a person chose another model since.
+ */
+export function homeStep({ plan, away, limits }: State, facts: Facts, now: number): "none" | "forget" | "look" | { readonly until: number } {
+	if (away === null || facts.running || (plan !== null && !plan.offered)) return "none";
+	if (!same(facts.choice, away.model)) return "forget";
+	const limit = limits.find((each) => same(each, away.home) && each.until > now);
+	return limit === undefined ? "look" : { until: limit.until };
+}

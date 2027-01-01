@@ -1,0 +1,479 @@
+// The model change in a session's worker. It does one step at a time as `recovery.ts` says, and reads the facts anew
+// before each, so that a person's message, choice or Stop in between always wins.
+//
+// Roam tells of a run's end only once and waits for nobody then. So the intent is stored before the failure is, in the
+// hook that sees the answer, and the steps are found again from what is stored when the worker starts.
+
+import {
+	BACKGROUND_CONTEXT,
+	contribute,
+	type Ctx,
+	defineFacet,
+	type PiRoamPrincipal,
+	reportError,
+	type StoreSelf,
+	until,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
+import {
+	admitBySessionAccess,
+	AgentDoc,
+	type AssistantMessage,
+	type ConversationId,
+	defineDoc,
+	defineExtension,
+	GenerationTask,
+	hook,
+	type HookApi,
+	LiveDoc,
+	type Tx,
+	WorkerBusy,
+	WorkerRuntime,
+} from "@earendil-works/pi-roam/v1/worker";
+import {
+	againWhen,
+	HarnessPlugins,
+	HeldThings,
+	type OpenHarness,
+	SessionHarness,
+	SessionSettings,
+	thingHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import { StopsDoc } from "@earendil-works/pi-roam/v1/worker/sessions";
+import { chooseModel, modelList, modelsOnOffer } from "./access.ts";
+import { type Candidate, chainOf, type Choice, PAUSE_MS, pickNext, same, standingOf, withLimit } from "./choose.ts";
+import { FallbackNote, type Note, Recovery } from "./contract.ts";
+import { hasOutput, isLimit, resetIn } from "./limits.ts";
+import { modelFallbackPlugin } from "./plugin.ts";
+import { awayWith, type Facts, homeStep, mayContinue, nextStep, NOTHING, type State } from "./recovery.ts";
+import { currentUsage } from "./usage.ts";
+
+type WorkerCtx = Ctx<PiRoamPrincipal>;
+type Failed = { readonly task: number; readonly detail: string | undefined };
+
+const StateDoc = defineDoc<State>({
+	kind: modelFallbackPlugin.id("state"),
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => structuredClone(NOTHING),
+	checkpointWhen: () => true,
+});
+
+/** How long Pi Roam may take to apply a chosen model. */
+const APPLY_MS = 20_000;
+
+/** More steps than a change of the model has. */
+const STEPS_MAX = 12;
+
+/** The longest time a timer takes. */
+const TIMER_MAX_MS = 2_000_000_000;
+
+export default defineFacet((host) => {
+	const name = modelFallbackPlugin.id("worker");
+	let fallback: Fallback | undefined;
+	contribute(host, name, (self) => {
+		const mine = new Fallback(self);
+		fallback = mine;
+		self.contribute(HarnessPlugins, [defineExtension({ name, hooks: [mine.hooks] })]);
+	});
+	host.serve(
+		Recovery,
+		() => ({
+			proceed: async ({ conversation, task }) => (await fallback?.proceed(conversationId(conversation), task)) ?? false,
+		}),
+		{ admit: admitBySessionAccess(Recovery) },
+	);
+});
+
+class Fallback {
+	readonly #harness;
+	readonly #settings;
+	readonly #held;
+	readonly #runtime;
+	readonly #busy;
+	/** Counts up when the next turn may be the one to go home at. */
+	readonly #turn;
+	readonly #ended = new AbortController();
+	/** What is under way, by conversation: one thing after another. */
+	readonly #recovering = new Map<ConversationId, Promise<void>>();
+	readonly #returning = new Map<ConversationId, Promise<void>>();
+	/** Until when the way home is not looked for again. */
+	readonly #notBefore = new Map<ConversationId, number>();
+	#timer: ReturnType<typeof setTimeout> | undefined;
+	readonly hooks;
+
+	constructor(self: StoreSelf<PiRoamPrincipal>) {
+		this.#harness = self.registry(SessionHarness);
+		this.#settings = self.registry(SessionSettings);
+		this.#held = self.registry(HeldThings);
+		this.#runtime = self.registry(WorkerRuntime);
+		this.#busy = self.writable(0);
+		this.#turn = self.writable(0);
+		self.contribute(WorkerBusy, this.#busy);
+		// Pi Roam waits for a part's `ready` before it places a message, and asks anew once the part was given again: the
+		// one moment between two turns at which a model can change for the whole next turn.
+		thingHarness(self, ModelProvider, () => ({
+			ready: () => this.#beforeTurn(),
+			again: againWhen([this.#turn], (turn) => turn),
+		}));
+		this.hooks = hook(GenerationTask, {
+			afterResponse: (message, api) => this.#arm(message, api),
+			onRunEnd: (end, api) => {
+				const failed = end.kind === "unanswered" && end.reason === "model_error";
+				void this.#recover(api.conversationId, failed ? { task: end.taskId, detail: end.detail } : undefined);
+			},
+		});
+		self.onLive(async (ctx) => {
+			try {
+				for (let seen: OpenHarness | undefined; ; ) {
+					const last = seen;
+					seen = await until(this.#harness, (open) => open !== undefined && open !== last, ctx);
+					await seen!.ready(ctx);
+					// What a stopped worker left.
+					for (const id of this.#conversations(true)) void this.#recover(id);
+				}
+			} finally {
+				clearTimeout(this.#timer);
+				this.#ended.abort();
+			}
+		});
+	}
+
+	/** Goes on with the model offered for `task`, for a person. */
+	async proceed(id: ConversationId, task: number): Promise<boolean> {
+		await this.#recovering.get(id);
+		const open = this.#harness.value;
+		if (open === undefined || open.closing) return false;
+		const begun = await open.durable.commit(async (tx) => {
+			const state = await tx.doc(StateDoc, id);
+			const facts = await this.#factsIn(tx, id);
+			const { plan } = state;
+			if (plan === null || !plan.offered || plan.task !== task || facts.running || facts.failure !== task) return false;
+			if (facts.choice === undefined) return false;
+			// The press is newer than any choice and any Stop before it.
+			state.away = awayWith(state.away, plan.from, plan.to);
+			state.plan = { ...plan, from: { ...facts.choice }, stops: facts.stops, offered: false };
+			return true;
+		}, BACKGROUND_CONTEXT);
+		if (begun) await this.#recover(id);
+		return begun;
+	}
+
+	/** Keeps that a request failed because of a limit, before its run ends. */
+	async #arm(message: AssistantMessage, api: HookApi): Promise<void> {
+		const open = this.#harness.value;
+		const error = message.errorMessage;
+		if (open === undefined || message.stopReason !== "error" || error === undefined || !isLimit(error)) return;
+		const { model, thinkingLevel } = await api.agent(BACKGROUND_CONTEXT);
+		// A person's choice came while it was asked.
+		if (model === undefined || model.modelId !== message.model) return;
+		const at = Date.now();
+		const from: Choice = { provider: model.provider, model: model.modelId, thinking: thinkingLevel ?? "off" };
+		await open.durable.commit(async (tx) => {
+			const { count: stops } = await tx.doc(StopsDoc, api.conversationId);
+			const state = await tx.doc(StateDoc, api.conversationId);
+			state.armed = { task: api.taskId, from, output: hasOutput(message.content), reset: resetIn(error, at) ?? null, stops, at };
+		}, BACKGROUND_CONTEXT);
+	}
+
+	/** Does the steps that are due in a conversation, after those under way. */
+	#recover(id: ConversationId, failed?: Failed): Promise<void> {
+		const before = Promise.all([this.#recovering.get(id), this.#returning.get(id)]);
+		const now: Promise<void> = before
+			.then(() => this.#root((ctx) => this.#steps(id, failed, ctx)))
+			.catch((error: unknown) => this.#report("changing the model", error))
+			.finally(() => {
+				if (this.#recovering.get(id) === now) this.#recovering.delete(id);
+				this.#count();
+			});
+		this.#recovering.set(id, now);
+		this.#count();
+		return now;
+	}
+
+	async #steps(id: ConversationId, failed: Failed | undefined, ctx: WorkerCtx): Promise<void> {
+		const open = this.#harness.value;
+		if (open === undefined || open.closing) return;
+		if (failed?.detail !== undefined && isLimit(failed.detail)) await this.#armFromEnd(open, id, failed.task, failed.detail, ctx);
+		for (let count = 0; count < STEPS_MAX; count++) {
+			const { state, facts } = await this.#read(open, id, ctx);
+			const { plan } = state;
+			switch (nextStep(state, facts)) {
+				case "none":
+					if (state.away !== null) this.#turn.set(this.#turn.value + 1);
+					return;
+				case "over":
+					await this.#drop(open, id, ctx);
+					break;
+				case "decide":
+					await this.#decide(open, id, state, ctx);
+					break;
+				case "model":
+					await chooseModel(open, conversationKey(id), plan!.to, ctx);
+					await this.#chosen(id, plan!.from, ctx);
+					break;
+				case "apply":
+					await open.ready(withAbortSignal(AbortSignal.timeout(APPLY_MS), ctx));
+					break;
+				case "continue":
+					await this.#goOn(open, id, ctx);
+					break;
+			}
+		}
+		throw new Error("the chosen model was not applied in time");
+	}
+
+	/** A failure without an answer of its own, such as that of a compaction the request needed. */
+	async #armFromEnd(open: OpenHarness, id: ConversationId, task: number, detail: string, ctx: WorkerCtx): Promise<void> {
+		const at = Date.now();
+		await open.durable.commit(async (tx) => {
+			const state = await tx.doc(StateDoc, id);
+			const { failure, stops, choice } = await this.#factsIn(tx, id);
+			if (state.armed?.task === task || state.plan?.task === task || failure !== task || choice === undefined) return;
+			state.armed = { task, from: { ...choice }, output: false, reset: resetIn(detail, at) ?? null, stops, at };
+		}, ctx);
+	}
+
+	/** Finds the next model for the armed failure and stores what happens with it. */
+	async #decide(open: OpenHarness, id: ConversationId, { armed, away, limits }: State, ctx: WorkerCtx): Promise<void> {
+		const { task, from, reset, output } = armed!;
+		const now = Date.now();
+		const settings = this.#settings.value;
+		const known = settings?.known === true ? settings : undefined;
+		const name = known?.conversations.get(conversationKey(id))?.name;
+		const main = known === undefined ? undefined : conversationId(known.main);
+		// A subagent's report does not name a model that its main agent found used up.
+		const others = name === undefined || main === undefined ? [] : (await this.#read(open, main, ctx)).state.limits;
+		const session = this.#runtime.value.session;
+		const [usage, found] = await Promise.all([
+			currentUsage(session, true, ctx),
+			Promise.all([modelList(this.#held.value, ctx), modelsOnOffer(session, ctx)]).catch((error: unknown) => {
+				this.#report("reading the models", error);
+				return undefined;
+			}),
+		]);
+		const [list, rows] = found ?? [[], []];
+		const home = away !== null && same(away.model, from) ? away.home : from;
+		const chain = chainOf(home, list, rows);
+		const standing = standingOf(from, [], usage, now);
+		const resetsAt = reset ?? (standing.kind === "limited" ? (standing.until ?? null) : null);
+		const used = withLimit(limits, from, resetsAt ?? undefined, now);
+		const picked = pickNext(chain, [...used, ...others], usage, now);
+		const [failed] = chainOf(from, [], rows);
+		const fromName = failed === undefined ? from.model : titleOf(failed, chain);
+
+		if (name !== undefined) {
+			const text = reportOf(name, fromName, resetsAt, picked);
+			const parent = main === undefined ? undefined : await open.durable.conversation(main, ctx);
+			await open.durable.commit(async (tx) => {
+				const state = await tx.doc(StateDoc, id);
+				if (state.armed?.task !== task) return;
+				state.armed = null;
+				state.limits = used;
+				const author = { kind: "plugin", plugin: modelFallbackPlugin.name, name: "Model fallback" } as const;
+				const requestId = `${modelFallbackPlugin.name}:${id}:${task}`;
+				await parent?.admit(tx, { ...inputDraft(author, text, []), whenBusy: "steer", requestId });
+			}, ctx);
+			return;
+		}
+
+		await open.durable.commit(async (tx) => {
+			const state = await tx.doc(StateDoc, id);
+			const facts = await this.#factsIn(tx, id);
+			if (state.armed?.task !== task || nextStep(state, facts) !== "decide") return;
+			const offered = !mayContinue(state.armed, now);
+			state.armed = null;
+			state.plan = null;
+			state.limits = used;
+			if (picked.next === undefined) {
+				await note(tx, id, { kind: "none", from: fromName, reset: picked.earliest ?? null });
+				return;
+			}
+			const to = picked.next.choice;
+			const names = { from: fromName, to: titleOf(picked.next, chain) };
+			state.plan = { task, from, to, names, reset: resetsAt, stops: facts.stops, offered };
+			if (offered) await note(tx, id, { kind: "offer", ...names, reset: resetsAt, task, output });
+			else state.away = awayWith(state.away, from, to);
+		}, ctx);
+	}
+
+	/** Starts the run again, if nothing came in between up to this very commit. */
+	async #goOn(open: OpenHarness, id: ConversationId, ctx: WorkerCtx): Promise<void> {
+		const conversation = await open.durable.conversation(id, ctx);
+		await open.durable.commit(async (tx) => {
+			const state = await tx.doc(StateDoc, id);
+			const { plan } = state;
+			if (conversation === undefined || plan === null || nextStep(state, await this.#factsIn(tx, id)) !== "continue") return;
+			const { names, reset, task } = plan;
+			state.plan = null;
+			await note(tx, id, { kind: "switched", ...names, reset, continued: true });
+			await conversation.admit(tx, { type: "continue", requestId: `${modelFallbackPlugin.name}:${task}` });
+		}, ctx);
+	}
+
+	/** Forgets what a person's message, choice or Stop overtook, and says so if the model is another one now. */
+	async #drop(open: OpenHarness, id: ConversationId, ctx: WorkerCtx): Promise<void> {
+		await open.durable.commit(async (tx) => {
+			const state = await tx.doc(StateDoc, id);
+			const facts = await this.#factsIn(tx, id);
+			if (nextStep(state, facts) !== "over") return;
+			const plan = state.plan === null ? null : { ...state.plan };
+			state.armed = null;
+			state.plan = null;
+			if (plan !== null && !plan.offered && same(facts.choice, plan.to))
+				await note(tx, id, { kind: "switched", ...plan.names, reset: plan.reset, continued: false });
+		}, ctx);
+	}
+
+	/** Before a message starts a turn: back to the model a person chose, where its limit is over. */
+	async #beforeTurn(): Promise<void> {
+		// A change under way waits for Pi Roam to be ready itself.
+		await Promise.all(this.#conversations(false).map((id) => (this.#recovering.has(id) ? undefined : this.#goHome(id))));
+	}
+
+	#goHome(id: ConversationId): Promise<void> {
+		const under = this.#returning.get(id);
+		if (under !== undefined) return under;
+		const now = this.#root((ctx) => this.#home(id, ctx))
+			.catch((error: unknown) => this.#report("returning to the first model", error))
+			.finally(() => this.#returning.delete(id));
+		this.#returning.set(id, now);
+		return now;
+	}
+
+	async #home(id: ConversationId, ctx: WorkerCtx): Promise<void> {
+		const open = this.#harness.value;
+		if (open === undefined || open.closing) return;
+		const { state, facts } = await this.#read(open, id, ctx);
+		const now = Date.now();
+		const step = homeStep(state, facts, now);
+		if (step === "none") return;
+		if (step === "forget") {
+			await open.durable.commit(async (tx) => {
+				const fresh = await tx.doc(StateDoc, id);
+				if (homeStep(fresh, await this.#factsIn(tx, id), now) === "forget") fresh.away = null;
+			}, ctx);
+			return;
+		}
+		if (step !== "look") return this.#lookAgain(id, step.until);
+		const notBefore = this.#notBefore.get(id);
+		if (notBefore !== undefined && notBefore > now) return;
+		const { home, model } = state.away!;
+		const session = this.#runtime.value.session;
+		const [usage, rows] = await Promise.all([currentUsage(session, false, ctx), modelsOnOffer(session, ctx)]);
+		const [candidate] = chainOf(home, [], rows);
+		const standing = standingOf(home, state.limits, usage, now);
+		if (candidate === undefined || standing.kind !== "free")
+			return this.#lookAgain(id, (standing.kind === "free" ? undefined : standing.until) ?? now + PAUSE_MS);
+		// Looked at again: a turn may have started meanwhile, and none changes its model.
+		const again = await this.#read(open, id, ctx);
+		if (homeStep(again.state, again.facts, now) !== "look") return;
+		await chooseModel(open, conversationKey(id), home, ctx);
+		await this.#chosen(id, model, ctx);
+		await open.durable.commit(async (tx) => {
+			const fresh = await tx.doc(StateDoc, id);
+			if (fresh.away === null) return;
+			fresh.away = null;
+			await note(tx, id, { kind: "returned", to: candidate.name });
+		}, ctx);
+	}
+
+	/** Lets a turn after `at` look for the way home. */
+	#lookAgain(id: ConversationId, at: number): void {
+		this.#notBefore.set(id, at);
+		clearTimeout(this.#timer);
+		const first = Math.min(...this.#notBefore.values());
+		const wait = Math.min(Math.max(first - Date.now(), 0) + 1000, TIMER_MAX_MS);
+		this.#timer = setTimeout(() => {
+			const now = Date.now();
+			for (const [each, time] of this.#notBefore) if (time <= now) this.#notBefore.delete(each);
+			this.#turn.set(this.#turn.value + 1);
+		}, wait);
+		this.#timer.unref();
+	}
+
+	/** Waits until the conversation's choice is no longer `old`. */
+	async #chosen(id: ConversationId, old: Choice, ctx: WorkerCtx): Promise<void> {
+		await until(this.#settings, () => !same(this.#choiceOf(id), old), withAbortSignal(AbortSignal.timeout(APPLY_MS), ctx));
+	}
+
+	/** The model chosen for a conversation, by itself or, for the main one, with the session. */
+	#choiceOf(id: ConversationId): Choice | undefined {
+		const settings = this.#settings.value;
+		if (!settings?.known) return undefined;
+		const key = conversationKey(id);
+		return settings.conversations.get(key)?.model ?? (key === settings.main ? settings.model : undefined) ?? undefined;
+	}
+
+	/** The session's conversations, with its subagents or without. */
+	#conversations(subagents: boolean): ConversationId[] {
+		const settings = this.#settings.value;
+		if (!settings?.known) return [];
+		const keys = new Set<ConversationKey>([settings.main]);
+		for (const [key, { name, archived }] of settings.conversations)
+			if (name === undefined || (subagents && !archived)) keys.add(key);
+		return [...keys].map(conversationId);
+	}
+
+	#read(open: OpenHarness, id: ConversationId, ctx: WorkerCtx): Promise<{ state: State; facts: Facts }> {
+		return open.durable.commit(
+			async (tx) => ({ state: structuredClone({ ...(await tx.doc(StateDoc, id)) }), facts: await this.#factsIn(tx, id) }),
+			ctx,
+		);
+	}
+
+	async #factsIn(tx: Tx, id: ConversationId): Promise<Facts> {
+		const live = await tx.doc(LiveDoc, id);
+		const { model, thinkingLevel } = await tx.doc(AgentDoc, id);
+		const agent: Choice | undefined =
+			model === undefined ? undefined : { provider: model.provider, model: model.modelId, thinking: thinkingLevel ?? "off" };
+		return {
+			running: live.run !== undefined,
+			failure: live.runFailure?.taskId,
+			stops: (await tx.doc(StopsDoc, id)).count,
+			choice: this.#choiceOf(id) ?? agent,
+			agent,
+		};
+	}
+
+	#root(work: (ctx: WorkerCtx) => Promise<void>): Promise<void> {
+		return this.#runtime.value.host.root(work, withAbortSignal(this.#ended.signal, BACKGROUND_CONTEXT));
+	}
+
+	/** The worker stays while it changes a model. */
+	#count(): void {
+		if (!this.#ended.signal.aborted) this.#busy.set(this.#recovering.size);
+	}
+
+	#report(what: string, error: unknown): void {
+		// A session that closes refuses its reads: no failure.
+		if (this.#ended.signal.aborted || this.#harness.value?.closing !== false) return;
+		reportError(`model-fallback: ${what}`, error, BACKGROUND_CONTEXT);
+	}
+}
+
+function note(tx: Tx, id: ConversationId, data: Note) {
+	return tx.appendEntry(FallbackNote, id, { data });
+}
+
+/** A model's name, with its account where the same model is there from several. */
+function titleOf({ choice, name, account }: Candidate, chain: readonly Candidate[]): string {
+	const twins = chain.filter((each) => each.choice.model === choice.model).length > 1;
+	return twins ? `${name} (${account})` : name;
+}
+
+/** What the main agent is told of a subagent that reached a limit. Nothing starts it again but the main agent. */
+function reportOf(name: string, from: string, reset: number | null, picked: ReturnType<typeof pickNext>): string {
+	const time = (ms: number) => new Date(ms).toISOString();
+	const resets = reset === null ? "" : `, which resets at ${time(reset)}`;
+	const first = `Subagent "${name}" stopped: ${from} has reached its usage limit${resets}. It was not started again.`;
+	if (picked.next === undefined) {
+		const earliest = picked.earliest === undefined ? "" : `; the earliest reset is at ${time(picked.earliest)}`;
+		return `${first} No other model of the model list can be used now${earliest}.`;
+	}
+	return `${first} The next model to use is ${JSON.stringify(picked.next.choice)}. To let the subagent go on, give it this model with pi__subagents__tools__update, then send it a message. What it finished is in its conversation.`;
+}
