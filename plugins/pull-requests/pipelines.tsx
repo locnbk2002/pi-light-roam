@@ -44,17 +44,17 @@ export function Pipelines({
 	const action = useAction();
 	const submit = useAsk(session, conversation);
 	const [picked, setPicked] = useState<Of>("branch");
-	const [opened, setOpened] = useState<string>();
+	const [opened, setOpened] = useState<Run>();
 	const [log, setLog] = useState<JobAt>();
 	const of = branch === "" && picked === "branch" ? "all" : picked;
 	const asked = of === "branch" ? { kind: of, branch } : { kind: of };
 	const { value, error, refresh } = usePolling(`${of} ${branch}`, moment, RUNS_MS, (ctx) =>
 		calls.runs({ machine, host, repo, of: asked }, ctx),
 	);
-	const run = value?.runs.find(({ id }) => id === opened);
-	const control = async (what: RunAction) => {
-		if (value === undefined) return;
-		await action.run((ctx) => calls.control({ machine, host, repo, login: value.login, action: what }, ctx));
+	// The list may have lost it since to newer ones.
+	const run = opened && (value?.runs.find(({ id }) => id === opened.id) ?? opened);
+	const control = async (what: RunAction, login: string) => {
+		await action.run((ctx) => calls.control({ machine, host, repo, login, action: what }, ctx));
 		await refresh();
 	};
 	const ask: Ask = submit && (async (text) => (await action.run((ctx) => submit(text, ctx))).kind === "done");
@@ -78,7 +78,7 @@ export function Pipelines({
 				/>
 			</>
 		);
-	if (run !== undefined && value !== undefined)
+	if (run !== undefined)
 		return (
 			<>
 				<div className={styles.buttons}>
@@ -87,14 +87,15 @@ export function Pipelines({
 					</Button>
 				</div>
 				{problems}
-				<Heading level={2} size={4}>
-					<Out url={run.url}>
-						<Said>{run.name}</Said> <OpenInNewIcon />
-					</Out>
-				</Heading>
-				<RunFacts run={run} />
-				{value.may ? <Controls busy={action.pending} name={run.name} of={run} onDo={control} what="Run" /> : null}
-				<Jobs {...at} busy={action.pending} may={value.may} onDo={control} onLog={setLog} run={run} />
+				<Jobs
+					{...at}
+					busy={action.pending}
+					key={run.id}
+					login={value?.may === true ? value.login : undefined}
+					onDo={control}
+					onLog={setLog}
+					run={run}
+				/>
 			</>
 		);
 	return (
@@ -125,7 +126,7 @@ export function Pipelines({
 					<ul className={styles.list} data-runs={of}>
 						{value.runs.map((each) => (
 							<li className={styles.row} key={each.id}>
-								<button className={styles.open} onClick={() => setOpened(each.id)} type="button">
+								<button className={styles.open} onClick={() => setOpened(each)} type="button">
 									<Said>{each.name}</Said>
 								</button>
 								<RunFacts run={each} />
@@ -157,23 +158,28 @@ function Controls({
 	of,
 	what,
 	name,
+	login,
 	busy,
 	onDo,
 }: {
+	/** Who does it; missing: the account may not. */
+	readonly login: string | undefined;
 	readonly of: Pick<Run, "id" | "again" | "stop">;
 	readonly what: "Run" | "Job";
 	readonly name: string;
 	readonly busy: boolean;
-	readonly onDo: (action: RunAction) => Promise<void>;
+	readonly onDo: (action: RunAction, login: string) => Promise<void>;
 }) {
 	const { t } = useMessages(messages);
-	if (!of.again && !of.stop) return null;
+	if (login === undefined || (!of.again && !of.stop)) return null;
 	const [kind, label] = of.again ? (["retry", "retry"] as const) : (["cancel", "stop"] as const);
 	return (
 		<ConfirmPopover
 			act={t(label)}
-			onConfirm={() => onDo({ kind: `${kind}${what}`, id: of.id })}
-			text={t(of.again ? "retryText" : "stopText")}
+			// An open question goes away when it would ask for something else.
+			key={`${kind} ${of.id} ${login}`}
+			onConfirm={() => onDo({ kind: `${kind}${what}`, id: of.id }, login)}
+			text={t(of.again ? "retryText" : "stopText", login)}
 			title={t(of.again ? "retrySure" : "stopSure", visible(name))}
 			trigger={
 				<Button density="compact" disabled={busy} hierarchy="secondary">
@@ -188,24 +194,29 @@ function Jobs({
 	calls,
 	machine,
 	place: { host, repo },
-	run,
-	may,
+	run: listed,
+	login,
 	busy,
 	onDo,
 	onLog,
 }: At & {
 	readonly run: Run;
-	readonly may: boolean;
+	/** Who may run it again and stop it, if the account may. */
+	readonly login: string | undefined;
 	readonly busy: boolean;
-	readonly onDo: (action: RunAction) => Promise<void>;
+	readonly onDo: (action: RunAction, login: string) => Promise<void>;
 	readonly onLog: (job: JobAt) => void;
 }) {
 	const { t } = useMessages(messages);
 	// A change of the run is one of its jobs.
-	const { value, error, refresh } = usePolling(run.id, run.state, JOBS_MS, (ctx) =>
-		calls.jobs({ machine, host, repo, run: run.id }, ctx),
+	const { value, error, refresh } = usePolling(listed.id, listed.state, JOBS_MS, (ctx) =>
+		calls.jobs({ machine, host, repo, run: listed.id }, ctx),
 	);
-	if (value === undefined) return error === undefined ? <Note>{t("loading")}</Note> : <ErrorLine text={error} />;
+	const run = value?.run ?? listed;
+	const control = async (action: RunAction, as: string) => {
+		await onDo(action, as);
+		await refresh();
+	};
 	const row = (job: Job) => (
 		<li className={styles.check} data-check={job.state} key={job.id}>
 			<span className={styles.mark}>{t(CHECKS[job.state])}</span>
@@ -222,29 +233,34 @@ function Jobs({
 					<Said>{job.name}</Said>
 				</Out>
 			)}
-			{may ? (
-				<Controls
-					busy={busy}
-					name={job.name}
-					of={job}
-					onDo={async (action) => {
-						await onDo(action);
-						await refresh();
-					}}
-					what="Job"
-				/>
-			) : null}
+			<Controls busy={busy} login={login} name={job.name} of={job} onDo={control} what="Job" />
 		</li>
 	);
 	return (
 		<section className={styles.section}>
+			<Heading level={2} size={4}>
+				<Out url={run.url}>
+					<Said>{run.name}</Said> <OpenInNewIcon />
+				</Out>
+			</Heading>
+			<RunFacts run={run} />
+			<div className={styles.buttons}>
+				<Controls busy={busy} login={login} name={run.name} of={run} onDo={control} what="Run" />
+			</div>
 			<ErrorLine text={error} />
-			<Note>{t("jobsHint")}</Note>
-			{value.jobs.length === 0 ? <Note>{t("jobsNone")}</Note> : null}
-			<ul className={styles.list} data-jobs={run.id}>
-				{value.jobs.map(row)}
-			</ul>
-			{value.cut ? <Note>{t("cut")}</Note> : null}
+			{value === undefined ? (
+				error === undefined ? (
+					<Note>{t("loading")}</Note>
+				) : null
+			) : (
+				<>
+					<Note>{t(value.jobs.length === 0 ? "jobsNone" : "jobsHint")}</Note>
+					<ul className={styles.list} data-jobs={run.id}>
+						{value.jobs.map(row)}
+					</ul>
+					{value.cut ? <Note>{t("cut")}</Note> : null}
+				</>
+			)}
 		</section>
 	);
 }

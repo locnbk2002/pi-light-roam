@@ -18,7 +18,7 @@ import {
 	type Thread,
 	type Which,
 } from "./contract.ts";
-import { type Adapter, within } from "./host.ts";
+import { type Adapter, leavesOpen, within } from "./host.ts";
 
 /** The most of one list that GitLab answers at once, and how many such pages are read of one. */
 const PAGE = 100;
@@ -161,8 +161,10 @@ function jobOf(job: Json): Job {
 
 /** The pipelines of the newest merge request of `branch`: GitLab keeps them under a name of their own. */
 async function requestRuns(api: Api, repo: string, branch: string): Promise<readonly Json[]> {
-	const named = `source_branch=${encodeURIComponent(branch)}&order_by=updated_at&per_page=1`;
-	const merge = record(list(await api.maybe(`${project(repo)}/merge_requests?${named}`))[0]);
+	const named = `source_branch=${encodeURIComponent(branch)}&order_by=updated_at&per_page=20`;
+	const merges = list(await api.maybe(`${project(repo)}/merge_requests?${named}`)).map(record);
+	// A fork may have a branch of that name too.
+	const merge = record(merges.find((each) => each.source_project_id === each.target_project_id));
 	const number = count(merge.iid);
 	if (number === undefined) return [];
 	const rows = list(await api.maybe(`${project(repo)}/merge_requests/${number}/pipelines?per_page=30`)).map(record);
@@ -182,6 +184,28 @@ function fileOf(diff: Json): File {
 		removed: lines.filter((line) => line.startsWith("-")).length,
 		patch,
 	};
+}
+
+/**
+ * Whether the account's comment `body` is on the request at `at`, on `line` if one is given: asked when GitLab gave no
+ * answer to it. `undefined`: that can't be known either.
+ */
+async function isThere(api: Api, at: string, body: string, line?: LineComment): Promise<boolean | undefined> {
+	try {
+		const { rows, cut } = await pages(api, `${at}/discussions`);
+		const there = rows.some((row) => {
+			const note = record(list(row.notes)[0]);
+			const position = below(note, "position");
+			const same =
+				line === undefined
+					? note.position === undefined || note.position === null
+					: position.new_path === line.path && count(position.old_line) === line.old && count(position.new_line) === line.new;
+			return same && note.body === body && below(note, "author").username === api.account.login;
+		});
+		return there || (cut ? undefined : false);
+	} catch {
+		return undefined;
+	}
 }
 
 /** Where a line comment belongs in the changes `version`. */
@@ -386,34 +410,49 @@ export const gitlab: Adapter = {
 		const versions = `${request(ref)}/versions`;
 		// The newest one first. Asked by its number, its changes are those of one commit.
 		const newest = count(record(list(await api.rest("GET", `${versions}?per_page=1`))[0]).id);
-		if (newest === undefined) return { head: "", files: [], cut: false };
+		if (newest === undefined) return { head: "", version: "", files: [], cut: false };
 		const version = record(await api.rest("GET", `${versions}/${newest}`));
 		const files = within(list(version.diffs).map(record).map(fileOf));
-		return { head: string(version.head_commit_sha), files, cut: version.state === "overflow" };
+		return { head: string(version.head_commit_sha), version: String(newest), files, cut: version.state === "overflow" };
 	},
 
-	review: async (api, ref, { head, verdict, body, comments }) => {
+	review: async (api, ref, { head, version: seen, verdict, body, comments }) => {
 		const at = request(ref);
 		if (verdict === "changes") throw new HostError(0, "changes can only be asked for on its own page");
 		// Checked before anything is sent: a review that approves is whole or not at all, as far as can be known.
 		if (verdict === "approve" && record(await api.rest("GET", at)).sha !== head) throw new HostError(409, "new commits");
 		const { rows } = comments.length === 0 ? { rows: [] } : await pages(api, `${at}/versions`);
-		const version = rows.find((row) => row.head_commit_sha === head);
+		const version = rows.find((row) => string(row.id) === seen && row.head_commit_sha === head);
 		if (comments.length > 0 && version === undefined) throw new HostError(409, "the commit is not in it any more");
 		let sent = 0;
-		let said = false;
-		try {
-			for (const comment of comments) {
-				const position = positionOf(version!, comment);
-				await api.rest("POST", `${at}/discussions`, { body: comment.body, position });
-				sent++;
+		const stopped = (failure: unknown, said: boolean, unsure: boolean) => {
+			if (sent === 0 && !said && !unsure) throw failure;
+			return { comments: sent, body: said, failure, unsure };
+		};
+		/** Writes one; what it failed with, and whether it may be there all the same. */
+		const write = async (path: string, text: Json & { readonly body: string }, line?: LineComment) => {
+			try {
+				await api.rest("POST", `${at}/${path}`, text);
+				return undefined;
+			} catch (failure) {
+				if (!leavesOpen(failure)) return { failure, unsure: false };
+				const there = await isThere(api, at, text.body, line);
+				return there === true ? undefined : { failure, unsure: there === undefined };
 			}
-			if (body.trim() !== "") await api.rest("POST", `${at}/notes`, { body });
-			said = true;
+		};
+		for (const comment of comments) {
+			const no = await write("discussions", { body: comment.body, position: positionOf(version!, comment) }, comment);
+			if (no !== undefined) return stopped(no.failure, false, no.unsure);
+			sent++;
+		}
+		const said = body.trim() !== "";
+		const no = said ? await write("notes", { body }) : undefined;
+		if (no !== undefined) return stopped(no.failure, false, no.unsure);
+		try {
+			// Once more does no harm, so an open end needs no care.
 			if (verdict === "approve") await api.rest("POST", `${at}/approve`, { sha: head });
 		} catch (failure) {
-			if (sent === 0 && !(said && body.trim() !== "")) throw failure;
-			return { comments: sent, body: said, failure };
+			return stopped(failure, said, false);
 		}
 		return { comments: sent, body: true };
 	},
@@ -434,10 +473,15 @@ export const gitlab: Adapter = {
 
 	jobs: async (api, repo, run) => {
 		const at = `${project(repo)}/pipelines/${run}`;
-		const [jobs, bridges] = await Promise.all([pages(api, `${at}/jobs`), pages(api, `${at}/bridges`)]);
+		const [own, jobs, bridges] = await Promise.all([
+			api.rest("GET", at),
+			pages(api, `${at}/jobs`),
+			pages(api, `${at}/bridges`),
+		]);
 		const rows = [...jobs.rows, ...bridges.rows].sort((one, other) => (count(one.id) ?? 0) - (count(other.id) ?? 0));
 		const bridge = new Set(bridges.rows);
 		return {
+			run: runOf(record(own)),
 			// A pipeline that another one started is no job: it has no log, and is run again there.
 			jobs: rows.map((row) => (bridge.has(row) ? { ...jobOf(row), log: false, again: false, stop: false } : jobOf(row))),
 			cut: jobs.cut || bridges.cut,

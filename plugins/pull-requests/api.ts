@@ -4,7 +4,7 @@
 import { type Context, type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import { type Account, BODY_MAX, type Note } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { firstLine, type Machine, NO_ACCOUNT, type Output, refusal } from "./run.ts";
+import { firstLine, type Machine, NO_ACCOUNT, type Output, REQUEST_MAX, refusal } from "./run.ts";
 
 export type Json = { readonly [key: string]: unknown };
 
@@ -73,9 +73,11 @@ export class Api {
 		const { provider, host, login } = this.account;
 		const all = ["api", ...args, "--hostname", host];
 		if (body !== undefined) all.push("--input", "-");
+		const request = body === undefined ? "" : JSON.stringify(body);
+		if (Buffer.byteLength(request) > REQUEST_MAX) throw new HostError(413, "");
 		const program = provider === "github" ? "gh" : "glab";
 		const at = { host, account: provider === "github" ? login : "" };
-		return this.#machine.send(program, at, all, body === undefined ? "" : JSON.stringify(body), this.#context, most);
+		return this.#machine.send(program, at, all, request, this.#context, most);
 	}
 }
 
@@ -110,6 +112,7 @@ export function told(error: unknown, { host, login }: Pick<Account, "host" | "lo
 	if (status === 401) return refusal(messages.message("signedOut", host));
 	if (status === 404) return refusal(messages.message("notThere", login));
 	if (status === 409) return refusal(messages.message("changed", message));
+	if (status === 413) return refusal(messages.message("tooLong"));
 	if (status === 429 || /rate limit/i.test(message)) return refusal(messages.message("tooOften", host));
 	return refusal(messages.message("hostSays", host, message || String(status)));
 }

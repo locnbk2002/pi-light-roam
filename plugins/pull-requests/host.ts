@@ -1,6 +1,6 @@
 // What an adapter for one kind of host does; `github.ts` and `gitlab.ts` are the two.
 
-import type { Api } from "./api.ts";
+import { type Api, HostError } from "./api.ts";
 import type {
 	Action,
 	Details,
@@ -44,8 +44,18 @@ export type NewRequest = {
 /** What waits for an account. */
 export type Work = { readonly mine: Summary[]; readonly review: Summary[]; readonly cut: boolean };
 
-/** What was sent of a review; `failure` stopped it on the way. */
-export type Sent = { readonly comments: number; readonly body: boolean; readonly failure?: unknown };
+/** What was sent of a review; `failure` stopped it on the way. `unsure`: what came next may have been done or not. */
+export type Sent = {
+	readonly comments: number;
+	readonly body: boolean;
+	readonly failure?: unknown;
+	readonly unsure?: boolean;
+};
+
+/** Whether `error` leaves open what the host did: it gave no answer, or broke while it worked. */
+export function leavesOpen(error: unknown): boolean {
+	return !(error instanceof HostError) || error.status < 400 || error.status >= 500;
+}
 
 /** Which runs: of a branch, of the default one, or of all. */
 export type RunsOf = { readonly kind: "branch"; readonly branch: string } | { readonly kind: "default" | "all" };
@@ -74,10 +84,10 @@ export type Adapter = {
 	/** The newest of `repo`, the one changed last first. */
 	list(api: Api, repo: string, which: Which): Promise<{ readonly requests: Summary[]; readonly cut: boolean }>;
 	files(api: Api, ref: Ref): Promise<Files>;
-	/** Sends a review; refused whole as long as nothing was sent. */
+	/** Sends a review; refused whole when the host clearly took nothing. */
 	review(api: Api, ref: Ref, review: Review): Promise<Sent>;
 	runs(api: Api, repo: string, of: RunsOf): Promise<{ readonly runs: Run[]; readonly may: boolean }>;
-	jobs(api: Api, repo: string, run: string): Promise<{ readonly jobs: Job[]; readonly cut: boolean }>;
+	jobs(api: Api, repo: string, run: string): Promise<{ readonly run: Run; readonly jobs: Job[]; readonly cut: boolean }>;
 	/** The last bytes of a job's log, `most` of them, as the host keeps it. */
 	log(api: Api, repo: string, job: string, most: number): Promise<string>;
 	control(api: Api, repo: string, action: RunAction): Promise<void>;

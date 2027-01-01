@@ -106,7 +106,7 @@ export default defineFacet((host, facet) => {
 				},
 				act: async ({ machine, ref, login, action }, ctx) => {
 					const desk = await on(machine, ctx);
-					await desk.as({ ...ref, login }, ctx, (adapter, api) => adapter.act(api, ref, action));
+					await desk.write({ ...ref, login }, ctx, (adapter, api) => adapter.act(api, ref, action));
 					return null;
 				},
 				places: async ({ at }, ctx) => {
@@ -131,19 +131,19 @@ export default defineFacet((host, facet) => {
 					(await on(machine, ctx)).as({ host, repo }, ctx, (adapter, api) => adapter.jobs(api, repo, run)),
 				log: async ({ machine, host, repo, job }, ctx) => {
 					const desk = await on(machine, ctx);
-					const raw = await desk.as({ host, repo }, ctx, (adapter, api) => adapter.log(api, repo, job, LOG_BYTES));
-					const cut = Buffer.byteLength(raw) >= LOG_BYTES;
+					const raw = await desk.as({ host, repo }, ctx, (adapter, api) => adapter.log(api, repo, job, LOG_BYTES + 1));
+					const cut = Buffer.byteLength(raw) > LOG_BYTES;
 					// The first line of an end is half a one.
 					return { text: plainLog(cut ? raw.slice(raw.indexOf("\n") + 1) : raw), cut };
 				},
 				control: async ({ machine, host, repo, login, action }, ctx) => {
-					await (await on(machine, ctx)).as({ host, repo, login }, ctx, (adapter, api) => adapter.control(api, repo, action));
+					await (await on(machine, ctx)).write({ host, repo, login }, ctx, (adapter, api) => adapter.control(api, repo, action));
 					return null;
 				},
 				create: async ({ at, host, login, source, branch, ...request }, ctx) => {
 					const desk = await on(at.machine, ctx);
 					if ((await desk.checkout(at, ctx))?.branch !== branch) throw refusal(messages.message("otherBranch", branch));
-					const number = await desk.as({ host, repo: source, login }, ctx, (adapter, api) =>
+					const number = await desk.write({ host, repo: source, login }, ctx, (adapter, api) =>
 						adapter.create(api, { ...request, source, branch }),
 					);
 					if (number === 0) throw refusal(messages.message("hostSays", host, ""));
@@ -368,8 +368,24 @@ class Desk {
 
 	/** Sends a review; `why` says what stopped it after a part was sent. */
 	async review(ref: Ref & On & { readonly login: string }, review: Review, ctx: Ctx) {
-		const { failure, ...sent } = await this.as(ref, ctx, (adapter, api) => adapter.review(api, ref, review));
-		return failure === undefined ? sent : { ...sent, why: wordsOf(told(failure, ref)) };
+		const answer = await this.write(ref, ctx, (adapter, api) => adapter.review(api, ref, review));
+		const { failure, unsure = false, ...sent } = answer;
+		return { ...sent, unsure, ...(failure === undefined ? {} : { why: wordsOf(told(failure, ref)) }) };
+	}
+
+	/**
+	 * As `as`, for what changes something: `glab` has one account for a host and can't be told which, so it is asked who it
+	 * is now. What was known of it may be minutes old.
+	 */
+	async write<T>(on: On & { readonly login: string }, ctx: Ctx, work: (adapter: Adapter, api: Api) => Promise<T>): Promise<T> {
+		return this.as(on, ctx, async (adapter, api) => {
+			const { provider, host, login } = api.account;
+			if (provider === "gitlab" && record(await api.rest("GET", "user")).username !== login) {
+				signedIn.forget(this.#id);
+				throw refusal(messages.message("otherAccount", host, login));
+			}
+			return work(adapter, api);
+		});
 	}
 
 	async #apiFor({ host, repo, login: wanted }: On, ctx: Ctx): Promise<{ readonly api: Api; readonly logins: string[] }> {

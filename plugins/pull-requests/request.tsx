@@ -128,7 +128,7 @@ export function RequestView({
 				<FilesView calls={calls} details={details} login={login} machine={machine} onSent={refresh} />
 			) : (
 				<>
-			<Verdict act={act} busy={action.pending} details={details} key={head} />
+			<Verdict act={act} busy={action.pending} details={details} key={`${head} ${login}`} />
 			{summary.state === "open" ? (
 				<Watch
 					busy={action.pending}
