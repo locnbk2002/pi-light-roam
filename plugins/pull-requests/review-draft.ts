@@ -16,8 +16,8 @@ export type Draft = {
 	readonly sending: boolean;
 	/** What may have been sent or not: nothing more is, until the person has looked for each. */
 	readonly doubt?: Doubt | undefined;
-	/** The verdict the host has of the person, and for which commit: not offered again, however old the page's news is. */
-	readonly given?: { readonly head: string; readonly verdict: Verdict } | undefined;
+	/** The verdict the host has of an account, and for which commit: not offered again, however old the page's news is. */
+	readonly given?: { readonly login: string; readonly head: string; readonly verdict: Verdict } | undefined;
 	/** How the last sending went, and whether badly. */
 	readonly said?: { readonly text: string; readonly bad: boolean };
 };
@@ -27,6 +27,8 @@ export type Doubt = {
 	readonly ids: readonly number[];
 	readonly body: boolean;
 	readonly verdict: Verdict | undefined;
+	/** Who sent it. */
+	readonly login: string;
 };
 
 /** `doubt`, or nothing when there is none left. */
