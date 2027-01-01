@@ -25,8 +25,11 @@ export type Rows = readonly Pick<ProviderRows, "provider" | "name" | "models">[]
 /** What a task says about its own start: the subagent's role, and a level that was asked for. */
 export type Header = { readonly role?: string; readonly level?: ThinkingLevel };
 
-/** The levels that a task can ask for: up to the judge's highest. */
-const ASKABLE = THINKING_LEVELS.slice(0, THINKING_LEVELS.indexOf("xhigh") + 1);
+/** The levels that a judge or a task's text can lead to. Only a person's choice in the model list goes higher. */
+const UP_TO_XHIGH = THINKING_LEVELS.slice(0, THINKING_LEVELS.indexOf("xhigh") + 1);
+
+/** Those of `levels` that a judge or a task's text can lead to. */
+export const withoutMax = (levels: readonly ThinkingLevel[]) => levels.filter((level) => UP_TO_XHIGH.includes(level));
 
 /**
  * The lines `role:` and `requestedLevel:` at the task's very start, in any order beside its `solutionSpace:` line.
@@ -43,7 +46,7 @@ export function headerOf(task: string): Header {
 		if (name === "role" && value !== "") role ??= value;
 		if (name === "requestedlevel") {
 			const asked = THINKING_LEVELS.find((each) => each === value);
-			if (asked !== undefined) level ??= runsAt(asked, ASKABLE);
+			if (asked !== undefined) level ??= runsAt(asked, UP_TO_XHIGH);
 		}
 	}
 	return { ...(role === undefined ? {} : { role }), ...(level === undefined ? {} : { level }) };
@@ -52,7 +55,7 @@ export function headerOf(task: string): Header {
 /**
  * What the model list says about a start:
  * - `set`: a person set this level for the entry that applies.
- * - `perhaps`: the call does not say which entry applies, and it has the level that a person set for `role`.
+ * - `perhaps`: the call names no role, and it has the level that a person set for `role`.
  * - `unknown`: a person may have set a level, but whose model that entry names can't be told without the models on offer.
  * - `none`: the level is automatic, or the model is not in the list.
  */
@@ -64,9 +67,9 @@ export type Saved =
 /**
  * What `list` says about a start of model `name` at the level `asked` for the role `role`.
  *
- * The role's own entry applies, else the model's entry among the preferred model and its fallbacks. Without a role that
- * leads to either, the start may be for any role with that model. Then the level a person set for one of them stays when
- * the call has it, or when they all agree: a missing judgement is better than one in place of a person's choice.
+ * The role's own entry applies, else the model's entry among the preferred model and its fallbacks. A call that names no
+ * role may be for any role with that model. Then the level a person set for one of them stays when the call has it, or when
+ * they all agree: a missing judgement is better than one in place of a person's choice.
  */
 export function savedLevel(
 	list: ModelList,
@@ -76,6 +79,9 @@ export function savedLevel(
 ): Saved {
 	const levels = levelsOf(name, rows);
 	const applies = (entry: ListEntry) => entry.model === name.model && providerOf(entry, rows) === name.provider;
+	// Without the models on offer, an entry from the file may name this provider by its name.
+	const mayApply = ({ provider, account, model }: ListEntry) =>
+		rows === undefined && account === undefined && model === name.model && provider !== name.provider;
 	// The list's text gives a level as the model runs at it, so the call has it in that form.
 	const isAsked = (level: ThinkingLevel) => asked !== undefined && runsAt(level, levels) === runsAt(asked, levels);
 
@@ -83,25 +89,23 @@ export function savedLevel(
 	const roles = Object.entries(list.roles).filter(([key]) => key !== JUDGE_ROLE);
 	const own = roles.find(([key]) => folded(key) === role)?.[1];
 	if (own !== undefined && applies(own)) return own.thinking === undefined ? { kind: "none" } : { kind: "set", level: own.thinking };
+	if (own !== undefined && mayApply(own)) return { kind: "unknown" };
 
 	const general = list.models.find(applies);
-	const possible = own !== undefined || (role !== undefined && general !== undefined) ? [] : roles;
-	const others = possible.filter(([, entry]) => applies(entry));
 	const set = general?.thinking;
+	const possible = role === undefined ? roles : [];
 	if (set === undefined || !isAsked(set)) {
-		for (const [key, { thinking }] of others)
-			if (thinking !== undefined && isAsked(thinking)) return { kind: "perhaps", level: thinking, role: key };
+		for (const [key, entry] of possible)
+			if (entry.thinking !== undefined && isAsked(entry.thinking) && (applies(entry) || mayApply(entry)))
+				return { kind: "perhaps", level: entry.thinking, role: key };
 	}
 	if (set !== undefined) return { kind: "set", level: set };
-	const agreed = others[0]?.[1].thinking;
-	if (general === undefined && agreed !== undefined && others.every(([, { thinking }]) => thinking === agreed))
-		return { kind: "set", level: agreed };
+	const others = possible.flatMap(([, entry]) => (applies(entry) ? [entry.thinking] : []));
+	const [agreed] = others;
+	if (general === undefined && agreed !== undefined && others.every((level) => level === agreed)) return { kind: "set", level: agreed };
 
-	// Without the models on offer, an entry from the file may name this provider by its name.
-	const hides = ({ provider, account, model, thinking }: ListEntry) =>
-		rows === undefined && thinking !== undefined && account === undefined && model === name.model && provider !== name.provider;
-	const relevant = [...(own === undefined ? [] : [own]), ...list.models, ...possible.map(([, entry]) => entry)];
-	return { kind: relevant.some(hides) ? "unknown" : "none" };
+	const hidden = [...list.models, ...possible.map(([, entry]) => entry)].some((entry) => entry.thinking !== undefined && mayApply(entry));
+	return { kind: hidden ? "unknown" : "none" };
 }
 
 /**

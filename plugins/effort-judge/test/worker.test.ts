@@ -68,7 +68,7 @@ it("judges a model whose level is automatic in the list", async () => {
 	assert.equal(unnamed.first.level, "medium");
 	assert.equal(
 		said(unnamed.read),
-		"three: medium, kept because the model list sets it for counsel and the call names no role in it.",
+		"three: medium, kept because the model list sets it for counsel and the call names no role.",
 	);
 	assert.equal(world.models.judged.length, 1);
 });

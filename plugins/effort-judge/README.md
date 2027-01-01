@@ -16,15 +16,16 @@ The first of these:
 2. A level asked for in the call, with a line `requestedLevel: high` at the start of the task, `xhigh` at most. Agents
    write it when you ask for a level in words. The judge cannot check that you did, so the result says "asked for in the
    call".
-3. The judge's choice, where the list says **Automatic** or does not have the model.
+3. The judge's choice, where the list says **Automatic** or does not have the model. On a model that lacks `xhigh` it and a
+   level asked for in the call become the next lower level, and never `max`.
 4. `medium`, when the judge fails, gives no readable answer or takes longer than 8 seconds in all. The subagent starts
    anyway.
 
 In the first two cases nothing is sent. The level that the agent itself wrote into the call does not count.
 
-A call does not show the subagent's role, so agents add a line `role: counsel` at the start of the task. Without it, a level
-in the call that is also set for some role with the same model stays, and the result says why: a missing judgement is
-better than one in place of your choice.
+A call does not show the subagent's role, so agents add a line `role: counsel` at the start of the task. Only without that
+line, a level in the call that is also set for some role with the same model stays, and the result says why: a missing
+judgement is better than one in place of your choice.
 
 A few starts are left as they are:
 
@@ -59,13 +60,12 @@ Then only that model of that account is asked.
 
 ## When Pi Roam restarts
 
-The judge takes up to 8 seconds, and a restart can come in between. The start then goes on after the restart: the level is
-chosen again, or the one already chosen is used. The kit's gate lets a checked call run only once. Where Pi Roam loaded
-the judge before the kit, the gate refuses to go on. Then no subagent starts, the script ends with "did not run ... Make
-it again", and the agent can do that.
+The judge takes up to 8 seconds, and a restart can come in between. Without the kit the start then goes on. Beside the kit
+it may end instead, also when a person had already approved it: the gate's checks do not outlast a restart. Then no
+subagent starts, and the script ends with "did not run" or "blocked", so that the agent can make the call again.
 
 A start that had already begun is never repeated. The script says that it was interrupted and may have partially run, as
-Pi Roam does without the judge. The line with the levels names only subagents whose start ended after the restart.
+Pi Roam does without the judge. After a restart the line with the levels names only subagents whose start ended after it.
 
 ## Switch it off
 

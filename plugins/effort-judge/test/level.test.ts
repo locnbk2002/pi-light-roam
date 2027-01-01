@@ -53,6 +53,12 @@ describe("a level of the model list", () => {
 		for (const role of ["debugger", "tester"]) assert.deepEqual(of(value, { asked: "medium", role }), none);
 	});
 
+	it("is never another role's when the list has only that one for the model", () => {
+		const value = list([], { counsel: { ...opus, thinking: "high" } });
+		assert.deepEqual(of(value, { asked: "high", role: "debugger" }), none);
+		assert.deepEqual(of(value, { asked: "low" }), set("high"));
+	});
+
 	it("may be a role's when the call names none and has its level", () => {
 		const value = list([opus], { counsel: { ...opus, thinking: "high" } });
 		assert.deepEqual(of(value, { asked: "high" }), { kind: "perhaps", level: "high", role: "counsel" });
@@ -91,6 +97,11 @@ describe("a level of the model list", () => {
 		assert.deepEqual(without(list([opus], { counsel: named })), { kind: "unknown" });
 		assert.deepEqual(without(list([opus], { counsel: named }), { role: "debugger" }), none);
 		assert.deepEqual(without(list([{ ...opus, thinking: "low" }])), set("low"));
+		// The general entry does not stand in for the role's, which may be the one that applies.
+		const both = list([{ ...opus, thinking: "medium" }], { counsel: named });
+		assert.deepEqual(without(both, { asked: "high", role: "counsel" }), { kind: "unknown" });
+		assert.deepEqual(without(both, { asked: "high" }), { kind: "perhaps", level: "high", role: "counsel" });
+		assert.deepEqual(without(both, { asked: "medium", role: "debugger" }), set("medium"));
 		const others = [{ ...named, account: "far" }, { ...named, model: "other" }, { provider: "far", model: opus.model }];
 		assert.deepEqual(without(list(others)), none);
 	});
