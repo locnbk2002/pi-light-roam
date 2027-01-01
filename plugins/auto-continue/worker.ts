@@ -61,7 +61,7 @@ type State = {
 	/** The last failure that was looked at: each one is waited for once. */
 	seen: number;
 	/** The task whose request reached a limit last, and the model it was sent to. */
-	limited: (Model & { readonly task: number }) | null;
+	limited: (Model & { readonly task: number; readonly error: string }) | null;
 	/** How often the session went on since a model last answered. */
 	tries: number;
 };
@@ -195,8 +195,9 @@ class Waiter {
 				return undefined;
 			},
 			afterResponse: async (message, api, context) => {
-				if (message.stopReason === "error" && isResetLimit(message.errorMessage))
-					await this.#limited(api.conversationId, api.taskId, context);
+				const error = message.errorMessage;
+				if (message.stopReason === "error" && error !== undefined && isResetLimit(error))
+					await this.#limited(api.conversationId, api.taskId, error, context);
 			},
 			onRunEnd: (end, api) => {
 				if (end.kind === "unanswered" && end.reason === "model_error" && isResetLimit(end.detail))
@@ -257,13 +258,13 @@ class Waiter {
 	 * Keeps which model a request that reached a limit was sent to. Only the task itself knows: a person may have chosen
 	 * another one meanwhile, and the answer names no account.
 	 */
-	async #limited(id: ConversationId, task: TaskId, context: Context): Promise<void> {
+	async #limited(id: ConversationId, task: TaskId, error: string, context: Context): Promise<void> {
 		await this.#tried("keeping whose limit it is", async () => {
 			await this.#open()?.durable.commit(async (tx) => {
 				const checkpoint = (await tx.task(task))?.state.checkpoint as GenerationCheckpoint | undefined;
 				const model = checkpoint !== undefined && "model" in checkpoint ? checkpoint.model : undefined;
 				const state = await tx.doc(StateDoc, id);
-				state.limited = model === undefined ? null : { task, provider: model.provider, model: model.modelId };
+				state.limited = model === undefined ? null : { task, error, provider: model.provider, model: model.modelId };
 			}, context);
 		});
 	}
@@ -295,9 +296,10 @@ class Waiter {
 				// Once an answer had begun, or after a Stop in the moment since, a person decides.
 				const wasStopped = stopped !== undefined && stopped.id === (stopped.kind === "task" ? failed : failure.inputs[0]);
 				if (output || choice === undefined || wasStopped) return old;
-				// Another model was chosen in that moment, or it is not known whose limit it is.
+				// Another model was chosen in that moment, or it is not known whose limit it is: the task of a request that was
+				// tried again can also fail at a summary, which has its own words.
 				const { limited } = plainOf(state);
-				if (limited?.task !== failed || !same(limited, choice)) return old;
+				if (limited?.task !== failed || limited.error !== failure.detail || !same(limited, choice)) return old;
 				const input = { failed, reset: resetIn(failure.detail!, at ?? Date.now()) ?? null, tries };
 				const ownership = { kind: "conversation" } as const;
 				const waiter = await tx.createTask(this.task, input, { ownership, conversationId: id, background: true });
