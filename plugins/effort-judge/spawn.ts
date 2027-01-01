@@ -148,8 +148,8 @@ export function judgeExtension({
 		if (saved.kind === "unknown") return { by: `as the agent asked, ${late}` };
 		levels ??= await within(lookup, context, (limited) => access.levels(name, api, limited)).catch(() => undefined);
 		context.abortSignal?.throwIfAborted();
-		// Pi Roam moves a level that the model lacks up to its next higher one. Only from the lowest it never ends at max.
-		if (levels === undefined) return at("off", "because Pi Roam did not say in time which levels the model has");
+		// Not the level asked for: nobody can tell what a model without that one would run at.
+		if (levels === undefined) return at(FALLBACK, "because Pi Roam did not say in time which levels the model has");
 		// Nothing to choose, so nothing is sent.
 		if (levels.length < 2) return {};
 		if (requested !== undefined) return at(requested, "asked for in the call");

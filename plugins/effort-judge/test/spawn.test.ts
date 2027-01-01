@@ -92,10 +92,12 @@ describe("a start while Pi Roam does not answer", () => {
 		}
 	});
 
-	it("is at the lowest level when the model's own levels are unknown too, but at the one a person set", async () => {
-		const unknown = await starts(access({ rows: never }));
-		await unknown.done;
-		assert.deepEqual(unknown.ran, [["new", "off"]]);
+	it("is at medium when the model's own levels are unknown too, but at the one a person set", async () => {
+		for (const task of ["Go.", "requestedLevel: xhigh\nGo."]) {
+			const { ran, done } = await starts(access({ rows: never }), { task });
+			await done;
+			assert.deepEqual(ran, [["new", "medium"]], task);
+		}
 		const list = async () => ({ models: [{ provider: "p", account: "P", model: "m", thinking: "max" as const }], roles: {} });
 		const set = await starts(access({ list, rows: never }));
 		await set.done;

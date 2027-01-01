@@ -20,7 +20,8 @@ The first of these:
    level asked for in the call become the next lower level, and never `max`.
 4. `medium`, when the judge fails, gives no readable answer or takes longer than 8 seconds in all. The subagent starts
    anyway, also when Pi Roam does not say in time which models there are. Then only the levels of this one model are asked
-   for. Without them too it starts at `off`, because Pi Roam moves a level that a model lacks up, perhaps to `max`.
+   for, so that it never runs at `max`. When they stay unknown too, a model that has only `low` and `max` runs at `max`,
+   because Pi Roam moves a level that a model lacks up.
 
 In the first two cases nothing is sent. The level that the agent itself wrote into the call does not count.
 
