@@ -123,17 +123,20 @@ function latest(times: readonly (number | null)[]): number | undefined {
 
 /**
  * The first model of `chain` that is free. One in its reserve comes after all others, and is used when nothing else is
- * left, as in the CLI. Without one, `earliest` is the first reset that is known.
+ * left, as in the CLI. Without one, `earliest` is the first reset that is known. One in `tried` is not taken again, also
+ * when its limit is over by now.
  */
 export function pickNext(
 	chain: readonly Candidate[],
 	limits: readonly Limit[],
 	usage: readonly Usage[],
 	now: number,
+	tried: readonly Pick<Choice, "provider" | "model">[] = [],
 ): { readonly next: Candidate } | { readonly next: undefined; readonly earliest: number | undefined } {
 	const standings = chain.map((candidate) => ({ candidate, standing: standingOf(candidate.choice, limits, usage, now) }));
 	const next = ["free", "reserve"]
 		.flatMap((kind) => standings.filter(({ standing }) => standing.kind === kind))
+		.filter(({ candidate }) => !tried.some((each) => same(each, candidate.choice)))
 		.at(0)?.candidate;
 	if (next !== undefined) return { next };
 	const resets = standings.flatMap(({ standing }) =>

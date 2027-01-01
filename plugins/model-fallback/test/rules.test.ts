@@ -112,6 +112,8 @@ test("each model is tried once per limit, then the earliest reset is known", () 
 	assert.deepEqual(tried, ["opus", "sol", "fable"]);
 	assert.deepEqual(pickNext(chain, limits, [], NOW), { next: undefined, earliest: NOW + HOUR });
 	assert.equal(pickNext(chain, limits, [], NOW + HOUR).next?.choice.model, "sol");
+	assert.equal(pickNext(chain, limits, [], NOW + 2 * HOUR, [home, sol]).next?.choice.model, "fable", "not those tried for this work");
+	assert.equal(pickNext(chain, [], [], NOW, chain.map(({ choice }) => choice)).next, undefined);
 });
 
 test("a reserved model comes after every free one, and before none", () => {

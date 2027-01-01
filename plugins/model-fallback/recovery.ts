@@ -36,17 +36,23 @@ export type Plan = {
 	/** When the request failed, or a person pressed. */
 	at: number;
 	offered: boolean;
+	/** Whether the model is being set from here; before that, a session on `to` is a person's doing. */
+	set: boolean;
+	/** Until when `from` is left alone; 0: it is not the model that failed. */
+	until: number;
 };
 
 export type State = {
 	armed: Armed | null;
 	plan: Plan | null;
-	/** The model a person chose, while the session is on another one because of a limit. */
-	away: { home: Choice; model: Choice } | null;
+	/** The model a person chose, while the session is on another one because of a limit; not returned to before `until`. */
+	away: { home: Choice; model: Choice; until: number } | null;
 	limits: Limit[];
+	/** The models that failed one after another since the last answer, in the run that began with the entry `first`. */
+	tried: { first: number | null; models: { provider: string; model: string }[] };
 };
 
-export const NOTHING: State = { armed: null, plan: null, away: null, limits: [] };
+export const NOTHING: State = { armed: null, plan: null, away: null, limits: [], tried: { first: null, models: [] } };
 
 /** What is so now. */
 export type Facts = {
@@ -55,6 +61,8 @@ export type Facts = {
 	readonly failure: number | undefined;
 	/** Whether that failure, as Pi Roam recorded it, is a limit. */
 	readonly limited: boolean;
+	/** The first entry of the failed run; a continuation keeps it. */
+	readonly first: number | null;
 	readonly stops: number;
 	/** The model chosen for the conversation. */
 	readonly choice: Choice | undefined;
@@ -86,6 +94,7 @@ export function nextStep({ armed, plan }: Pick<State, "armed" | "plan">, facts: 
 	if (plan.offered) return "none";
 	if (facts.stops !== plan.stops) return "over";
 	if (!isFresh(plan.at, now)) return "late";
+	if (same(facts.choice, plan.to) && !plan.set) return "over";
 	if (same(facts.choice, plan.to)) return same(facts.agent, plan.to) ? "continue" : "apply";
 	return same(facts.choice, plan.from) ? "model" : "over";
 }
@@ -108,9 +117,9 @@ function isFresh(at: number, now: number): boolean {
 }
 
 /** Where the session is away from once it runs on `to`; `null`: it is at home. */
-export function awayWith(away: State["away"], from: Choice, to: Choice): State["away"] {
-	const home = away !== null && same(away.model, from) ? away.home : from;
-	return same(home, to) ? null : { home, model: to };
+export function awayWith(away: State["away"], { from, to, until }: Pick<Plan, "from" | "to" | "until">): State["away"] {
+	const before = away !== null && same(away.model, from) ? away : { home: from, until };
+	return same(before.home, to) ? null : { home: before.home, model: to, until: before.until };
 }
 
 /**
@@ -120,5 +129,11 @@ export function homeStep({ plan, away, limits }: State, facts: Facts, now: numbe
 	if (away === null || facts.running || (plan !== null && !plan.offered)) return "none";
 	if (!same(facts.choice, away.model)) return "forget";
 	const limit = limits.find((each) => same(each, away.home) && each.until > now);
-	return limit === undefined ? "look" : { until: limit.until };
+	const until = Math.max(limit?.until ?? 0, away.until);
+	return until > now ? { until } : "look";
+}
+
+/** The models the failed run has tried without an answer. Without this, short limits could take turns for ever. */
+export function triedIn({ tried }: Pick<State, "tried">, { first }: Pick<Facts, "first">): State["tried"]["models"] {
+	return tried.first === first ? tried.models : [];
 }
