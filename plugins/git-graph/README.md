@@ -61,8 +61,11 @@ hold anything, so:
   puts in there is removed.
 - Git is started by its whole path: the first one in `PATH` that is not in the repository or in a folder the session
   works in, also not through a link. With none left, the graph says that Git is not installed.
-- Git gets no environment from Pi Roam but the rest of `PATH` and the place of your own settings (`HOME`,
-  `XDG_CONFIG_HOME`). Variables such as `GIT_DIR` or `GIT_CONFIG_COUNT` do not reach it.
+- Git gets no environment from Pi Roam but the place of your own settings (`HOME`, `XDG_CONFIG_HOME`). Variables such
+  as `GIT_DIR` or `GIT_CONFIG_COUNT` do not reach it. Its `PATH` is `/usr/bin:/bin`, so it finds no program of yours or
+  the repository's.
+- A diff is about one file and the name it had before, never about what a folder of that name holds on the other side. A
+  file that moved to a place below its own old name, or up into its folder's place, shows as new in there.
 - A link is shown as the path it leads to, never as what is there. When a file, or a folder above it, becomes a link out
   of the repository while its diff is read, the diff is refused.
 - Because filters are off, a file kept with one (Git LFS) can show as changed on disk when only its time changed.
@@ -84,7 +87,9 @@ What this does not cover:
   link in place of a single file among the loose objects, and hard links and mounts. Of a submodule whose history is
   outside, the hash of its commit is shown, but nothing else. A repository with more than 50,000 files in the folders it
   checks is refused.
-- It needs `/bin/sh` on the machine, so it does not run on Windows.
+- It needs `/bin/sh`, `/bin/mkdir` and `/bin/chmod` on the machine, so it does not run on Windows, nor on a Linux that
+  keeps them elsewhere, such as NixOS. A `git` that is a script and needs more than `/usr/bin` and `/bin` does not work.
+- In a linked worktree, a `git` that lies in the main checkout is passed over only when the session works there too.
 
 Limits: 3,000 files in a commit or comparison, 1 MB for one diff, 100 stashes, 100 results in a search, 2,000 branches
 to choose from. In a repository with a very long history, `git commit-graph write --reachable` makes the pages load
