@@ -190,6 +190,20 @@ describe("on a desktop", () => {
 		await page.screen.findByText("Commit 123", { selector: "pre bdi" });
 	});
 
+	it("brings a commit into sight that was found before the first rows were there", async () => {
+		const page = await componentPage({ as: "owner", viewport: DESKTOP });
+		const { session } = await longSession(900);
+		const first = page.calls.hold(GitGraph, "log");
+		draw(page, session);
+		await first.made;
+		await page.user.click(page.screen.getByRole("button", { name: "Find a commit" }));
+		await page.user.type(await page.screen.findByRole("textbox", { name: "Find a commit" }), "commit 765");
+		await page.user.keyboard("{Enter}");
+		await page.user.click(await page.screen.findByRole("button", { name: /Commit 765/ }));
+		first.release();
+		await waitFor(() => assert.ok(rows().some((row) => /Commit 765Ada/.test(row.textContent ?? ""))));
+	});
+
 	it("shows a new commit by itself, the rows being read staying in place (slow)", async () => {
 		// It looks every five seconds.
 		const { page } = await opened(() => longSession(300));
