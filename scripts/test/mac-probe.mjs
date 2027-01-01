@@ -2,9 +2,14 @@
 // Pi Roam's test server also trusts the user's own files, so mac-install.test.mjs tests ownership with the real
 // `pi-roam start` instead.
 //
-//   mac-probe.mjs look       the gate probe, reading a skill, and changing the policy
-//   mac-probe.mjs wait       a call that waits for an answer, and the steps before an update, with a restart
-//   mac-probe.mjs updated    on the data `wait` left: a call before and after calls are allowed again
+//   mac-probe.mjs look                    the gate probe, reading a skill, and changing the policy
+//   mac-probe.mjs wait                    a call that waits for an answer, and the steps before an update, with a restart
+//   mac-probe.mjs updated                 on the data `wait` left: a call before and after calls are allowed again
+//   mac-probe.mjs make-list <source>...   changes Global's model list as the owner, and tells the plugins
+//   mac-probe.mjs read-list <source>...   on the data `make-list` left: the plugins, then that list, after trying to switch its plugin off and on
+//   mac-probe.mjs switches <source>...    has the gate answer with the optional plugins off, each one alone off, and all on
+//
+// The sources are those that the Pi's own pi.json lists, beside the device policy's.
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -25,9 +30,46 @@ let server;
 const open = async (more = {}) => {
 	server = await testServer({ idleMs: 60_000, plugins: [TEST_MODEL_PROVIDER], admin: { folder: "/Library/Application Support/Pi" }, ...more }, context);
 };
+/** Opens Pi Roam on the data in `dataDir` with `sources`, and waits until it has fetched them and runs their plugins. */
+const openWith = async (dataDir, sources) => {
+	writeFileSync(join(dataDir, "pi.json"), JSON.stringify({ plugins: { sources } }));
+	await open({ dataDir });
+	for (const end = Date.now() + 60_000; ; await new Promise((done) => setTimeout(done, 100))) {
+		const { sources: rows, lines } = await command("plugin-sources");
+		if (rows.filter(({ listing, running, state }) => listing.layer === "file" && running !== null && state.kind === "ready").length === sources.length) return;
+		if (Date.now() > end || rows.some(({ state }) => state.kind === "failed")) throw new Error(lines.join("\n"));
+	}
+};
+/** Stops the server, for a later run on the same data. */
+const keep = async () => {
+	await server.stop(context);
+	writeFileSync(KEPT, server.dataDir);
+};
+
+/** What the command `pi-roam` asks the server for by `name`. */
+const command = async (name, args) => (await server.host.registry(ServerCommands, context)).value.get(name).run(context, args);
+/** The plugins of this workflow, each with its switch. */
+const ours = async () => (await command("plugin-list")).plugins.filter(({ name }) => name.startsWith("locbt."));
+const tellPlugins = async () => {
+	for (const { name, switch: current } of await ours()) console.log(`${name}: ${current?.kind}${current?.kind === "free" ? ` ${current.on ? "on" : "off"}` : ""}`);
+};
+const switchPlugin = async (name, on) => {
+	const { ok, lines } = await command("plugin-switch", { plugins: [name], on });
+	if (!ok) console.log(`not switched ${on ? "on" : "off"}: ${lines.join(" ")}`);
+};
 
 /** Runs `work` as the owner. */
 const asOwner = async (work) => (await server.client(await owner(server, context), context)).root(work, bounded());
+
+/** Runs `work` as the owner with Global's model list. */
+const withList = (work) =>
+	asOwner(async (ctx) => {
+		const { ModelListKind } = await import("./models/contract.ts");
+		const workspace = await server.host.root(async (inner) => (await inner.get(Things, {})).pi({}, inner), context);
+		const things = await ctx.get(ThingsList, { workspace, kind: ModelListKind.name, from: "" });
+		const [row] = (await until(things.list, (list) => list.rows.length > 0, ctx)).rows;
+		return work(await ctx.get(ModelListKind.contract, { workspace, thing: idOf(ModelListKind, row) }), ctx);
+	});
 
 /** A new session whose agent makes `calls`; answers what it got back, or that the session does not start. */
 async function agentWith(calls) {
@@ -116,8 +158,7 @@ const modes = {
 		console.log(`withdraw: ${await waiting("withdraw")}`);
 		server = await server.restart(context);
 		console.log(`list after the restart: ${await waiting("list")}`);
-		await server.stop(context);
-		writeFileSync(KEPT, server.dataDir);
+		await keep();
 	},
 	async updated() {
 		await open({ dataDir: readFileSync(KEPT, "utf8") });
@@ -125,11 +166,49 @@ const modes = {
 		console.log(`resume: ${await waiting("resume")}`);
 		console.log(`after: ${(await agentWith([PROBE])).replaceAll("\n", " ")}`);
 	},
+	async "make-list"(...sources) {
+		await openWith(mkdtempSync("/tmp/data-"), sources);
+		await withList(async (list, ctx) => {
+			const edit = withTicks(list, "edit");
+			const first = { provider: "p-1", account: "My account", model: "model-1", thinking: "high" };
+			const second = { provider: "p-2", model: "model-2" };
+			await edit.setModels({ from: [], to: [first, second] }, ctx);
+			await edit.setRoles({ from: {}, to: { counsel: second } }, ctx);
+		});
+		await tellPlugins();
+		await keep();
+	},
+	async "read-list"(...sources) {
+		await openWith(readFileSync(KEPT, "utf8"), sources);
+		await tellPlugins();
+		for (const on of [false, true]) {
+			await switchPlugin("locbt.models", on);
+			console.log(`--- after switching ${on ? "on" : "off"}`);
+			await tellPlugins();
+		}
+		server = await server.restart(context);
+		const read = await withList(async (list, ctx) => {
+			const seen = withTicks(list, "read");
+			return { models: await until(seen.models, () => true, ctx), roles: await until(seen.roles, () => true, ctx) };
+		});
+		console.log(`list: ${JSON.stringify(read)}`);
+		await keep();
+	},
+	async switches(...sources) {
+		await openWith(mkdtempSync("/tmp/data-"), sources);
+		const optional = (await ours()).map(({ name }) => name).filter((name) => name !== "locbt.kit");
+		for (const off of [optional, ...optional.map((name) => [name]), []]) {
+			for (const name of optional) await switchPlugin(name, !off.includes(name));
+			console.log(`--- off: ${off.join(" ") || "none"}`);
+			await tellPlugins();
+			console.log((await agentWith([PROBE])).replaceAll("\n", " "));
+		}
+	},
 };
 
 let code = 0;
 try {
-	await modes[process.argv[2]]();
+	await modes[process.argv[2]](...process.argv.slice(3));
 } catch (error) {
 	console.log(`the probe itself failed: ${error.stack}`);
 	code = 1;

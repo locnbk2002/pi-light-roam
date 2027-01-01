@@ -1,6 +1,6 @@
 #!/bin/bash
-# Puts the pi-light kit and the models plugin into Pi Roam on this Mac, as root-owned folders named by the device
-# policy. The guide is docs/mac-install.md.
+# Puts the pi-light kit into Pi Roam on this Mac, as a root-owned folder named by the device policy. The guide is
+# docs/mac-install.md.
 #
 #   bash scripts/mac-install.sh check            looks only; no sudo needed
 #   sudo bash scripts/mac-install.sh install     the first time
@@ -8,11 +8,14 @@
 #   sudo bash scripts/mac-install.sh rollback    back to the version before
 #   sudo bash scripts/mac-install.sh remove      takes everything out again
 #
-# --kit <folder> names another Git checkout of the kit. The models plugin comes from the checkout this script is in.
+# --kit <folder> names another Git checkout of the kit.
 #
-# How it works: the pinned commits are copied out of the user's checkouts as Git objects, and root's own empty
-# repository works out their hashes again, so only the exact commits below can be installed. No Git setting or hook of
-# the user runs as root. Each version gets a new folder. The change itself is one rename of the policy file. Pi Roam
+# Only the kit: Pi Roam lets nobody switch off a plugin from the device policy. This repository's plugins are optional, and
+# Pi Roam fetches them from GitHub itself. Versions made by earlier copies of this script also have the models plugin.
+#
+# How it works: the pinned commit is copied out of the user's checkout as Git objects, and root's own empty repository
+# works out their hashes again, so only the exact commit below can be installed. No Git setting or hook of the user runs
+# as root. Each version gets a new folder. The change itself is one rename of the policy file. Pi Roam
 # reads that file when it starts. Pi Roam's own data is never touched.
 #
 # Works with the bash 3.2 and the BSD tools of macOS. Not for Linux, where the policy is in another place.
@@ -24,7 +27,6 @@ export PATH
 # What this script installs. A new version changes these lines, after it was tried on another machine.
 KIT_TAG=v0.15.0
 KIT_COMMIT=ac919150c908104788268065227f93325a40bdf4
-MODELS_COMMIT=eeaae9de5623ba0ce80ec3cd0623b4195ade73f3
 # yes: the policy also keeps prompt templates off, so that no template can pass for the owner's typed words.
 LOCK_TEMPLATES=yes
 
@@ -36,7 +38,7 @@ LOCK="$PI_FOLDER/.pi-light-lock"
 LOCK_HELP="another run of this script is at work, or one was killed. If 'pgrep -fl mac-install' shows none: sudo rmdir '$LOCK'
      Then run check. It names the installed version: the killed run may have finished its work"
 MANAGED="/Library/Managed Preferences/com.earendil.pi.plist"
-VERSION="kit-$KIT_TAG-${KIT_COMMIT:0:8}-models-${MODELS_COMMIT:0:8}"
+VERSION="kit-$KIT_TAG-${KIT_COMMIT:0:8}"
 HEADER="// Written by pi-light's mac-install.sh; do not edit."
 
 # One line for each argument.
@@ -99,6 +101,9 @@ need_root_folder() {
 	done
 }
 
+# Whether the policy of version $1 also names the models plugin.
+has_models() { grep -qs '/models"' "$BASE/$1/pi.json"; }
+
 # Stops unless version $1 is complete and all of it is root's.
 need_version() {
 	local folder="$BASE/$1" wrong
@@ -106,8 +111,8 @@ need_version() {
 	wrong=$(find "$folder" \( ! -user 0 -o -perm -0020 -o -perm -0002 -o ! -type d ! -type f \) -print) || die "cannot read all of $folder"
 	[ -z "$wrong" ] || die "not root's alone, or a link: ${wrong%%$'\n'*}"
 	need_no_access_list -lReA "$folder"
-	[ -f "$folder/pi-light-kit/plugin.json" ] && [ -f "$folder/models/plugin.json" ] && [ -f "$folder/pi.json" ] ||
-		die "$folder is not complete"
+	[ -f "$folder/pi-light-kit/plugin.json" ] && [ -f "$folder/pi.json" ] || die "$folder is not complete"
+	! has_models "$1" || [ -f "$folder/models/plugin.json" ] || die "$folder is not complete"
 }
 
 # Stops unless everything in $BASE was made by this script; an empty folder is fine too.
@@ -182,8 +187,18 @@ need_sources() {
 	[ -n "$NODE" ] || die "no Node found for $OWNER"
 	found=$(as_user git -C "$KIT" rev-parse "refs/tags/$KIT_TAG^{commit}") || die "no tag $KIT_TAG in $KIT"
 	[ "$found" = "$KIT_COMMIT" ] || die "tag $KIT_TAG in $KIT is commit $found, expected $KIT_COMMIT"
-	as_user git -C "$ROAM" cat-file -e "$MODELS_COMMIT^{commit}" || die "no commit $MODELS_COMMIT in $ROAM"
 }
+
+# Stops while a pi.json of the user also lists a source with a plugin that version $1 has: Pi Roam does not start with two
+# plugins of one name.
+need_no_double() {
+	local found names=locbt.kit
+	! has_models "$1" || names="$names locbt.models"
+	found=$(as_user "$NODE" "$ROAM/scripts/listed-plugins.mjs" $names 2>&1) || die "$found.
+     Correct that first: Pi Roam does not start when a plugin comes from there and from $1 too"
+}
+# What need_no_double cannot find.
+HIDDEN="This script cannot see a plugin source that was added on Pi's Plugins page. Pi does not start with two of one plugin."
 
 # The link script, as the user: `link_skills --kit <folder> --apply` or `link_skills --remove`.
 link_skills() { as_user "$NODE" "$ROAM/scripts/link-skills.mjs" "$@"; }
@@ -192,13 +207,13 @@ link_skills() { as_user "$NODE" "$ROAM/scripts/link-skills.mjs" "$@"; }
 
 root_git() { env -i HOME="$STAGE" PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$STAGE/git" "$@"; }
 
-# Unpacks commit $2 of the user's checkout $1 (only its folder $4, if given) into the new folder $3.
+# Unpacks commit $2 of the user's checkout $1 into the new folder $3.
 unpack() {
 	as_user sh -c 'git -C "$1" rev-list --objects --no-walk "$2" | cut -d " " -f 1 | git -C "$1" pack-objects -q --stdout' \
 		sh "$1" "$2" >"$STAGE/pack" || die "cannot read commit $2 from $1"
 	root_git index-pack --stdin <"$STAGE/pack" >/dev/null || die "the copy of commit $2 is damaged"
 	mkdir "$3" || die "cannot make $3"
-	root_git archive --format=tar "$2${4:+:$4}" | tar -x -f - -C "$3" || die "cannot unpack commit $2"
+	root_git archive --format=tar "$2" | tar -x -f - -C "$3" || die "cannot unpack commit $2"
 }
 
 # The policy for version $VERSION, without the first line.
@@ -210,8 +225,7 @@ policy_text() {
 		{
 		  "plugins": {
 		    "sources": [
-		      "$BASE/$VERSION/pi-light-kit",
-		      "$BASE/$VERSION/models"
+		      "$BASE/$VERSION/pi-light-kit"
 		    ]
 		  },
 		  "kinds": {
@@ -232,10 +246,9 @@ build() {
 	mkdir "$new" || die "cannot make $new"
 	root_git init -q --bare || die "git does not work for root"
 	unpack "$KIT" "$KIT_COMMIT" "$new/pi-light-kit"
-	unpack "$ROAM" "$MODELS_COMMIT" "$new/models" plugins/models
 	grep -q "\"version\": \"${KIT_TAG#v}\"" "$new/pi-light-kit/plugin.json" || die "the kit does not call itself $KIT_TAG"
 	policy_text >"$new/pi.json" || die "cannot write to $new"
-	printf 'pi-light-kit %s %s\nlocbt.models %s\n' "$KIT_TAG" "$KIT_COMMIT" "$MODELS_COMMIT" >"$new/COMMITS" || die "cannot write to $new"
+	printf 'pi-light-kit %s %s\n' "$KIT_TAG" "$KIT_COMMIT" >"$new/COMMITS" || die "cannot write to $new"
 	chown -R 0:0 "$new" && chmod -R u+rwX,go-w,a+rX "$new" || die "cannot set the rights of $new"
 	if [ -e "$BASE/$VERSION" ] || [ -L "$BASE/$VERSION" ]; then
 		need_version "$VERSION"
@@ -271,6 +284,8 @@ switch_to() {
 	NEXT=$(mktemp "$PI_FOLDER/.pi.json-XXXXXX") || die "cannot write in $PI_FOLDER"
 	{ printf '%s current=%s previous=%s\n' "$HEADER" "$1" "$2" && cat "$BASE/$1/pi.json"; } >"$NEXT" || die "cannot write the policy"
 	chmod 644 "$NEXT" || die "cannot set the rights of the policy"
+	# Again: a pi.json may have changed while this waited for the answers.
+	need_no_double "$1"
 	LINKED_TO=$(readlink "$LINK") LINKED=yes
 	link_skills --kit "$BASE/$1/pi-light-kit" --apply || die "the skills link could not be made"
 	# From here on an interruption must not undo half of it.
@@ -288,12 +303,13 @@ install_or_update() {
 		[ "$STATE" = ours ] || die "nothing is installed yet; use install"
 		[ "$CURRENT" != "$VERSION" ] || die "$VERSION is installed already; for another version you need a newer copy of this script"
 	fi
+	need_no_double "$VERSION"
 	say "This will" \
 		"  - make $BASE/$VERSION, owned by root" \
 		"    from $KIT ($KIT_TAG, $KIT_COMMIT)" \
-		"    and $ROAM/plugins/models ($MODELS_COMMIT)" \
 		"  - point $LINK to the skills in it, as $OWNER" \
 		"  - write $POLICY (now: $CURRENT)"
+	[ "$1" != install ] || say "$HIDDEN" "Go on only if pi-light-kit was not \"added here\" there: part 1 of the guide."
 	[ "$1" = install ] || confirm_maintenance
 	confirm "Pi must be stopped and its data backed up, as in the guide." yes
 	build
@@ -305,7 +321,10 @@ rollback() {
 	[ "$PREVIOUS" != none ] || die "there is no version before $CURRENT; remove takes it out"
 	[ -n "$NODE" ] || die "no Node found for $OWNER"
 	need_version "$PREVIOUS"
+	need_no_double "$PREVIOUS"
 	say "This will go back from $CURRENT to $PREVIOUS: the policy and the skills link. $CURRENT stays on the disk."
+	! has_models "$PREVIOUS" ||
+		say "$HIDDEN" "$PREVIOUS has the model list. Go on only if Models was gone from that page: part 6 of the guide."
 	confirm_maintenance
 	confirm "Pi must be stopped, as in the guide." yes
 	switch_to "$PREVIOUS" none
@@ -363,8 +382,9 @@ check() {
 		[ "$CURRENT" = none ] || look "installed version is whole" need_version "$CURRENT"
 		[ "$PREVIOUS" = none ] || look "version before it is whole" need_version "$PREVIOUS"
 		look "policy and skills link fit together" need_same_version
+		[ "$CURRENT" = none ] || [ -z "$NODE" ] || look "no pi.json lists a plugin of it too" need_no_double "$CURRENT"
 	fi
-	look "kit, models plugin and Node of $OWNER" need_sources
+	look "kit and Node of $OWNER" need_sources
 	say "     Node: ${NODE:-none}" "     skills link: $(readlink "$LINK" || echo none)"
 	[ ! -e "$LOCK" ] || look "no other run" die "$LOCK_HELP"
 	for leftover in "$BASE"/.new-* "$PI_FOLDER"/.pi.json-*; do

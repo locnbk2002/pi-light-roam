@@ -1,7 +1,8 @@
 # The kit in Pi Roam on the Mac mini
 
-This puts the guards, the skills and the model list into your Pi Roam. They go into folders that belong to the system
-(root), so no agent can change or switch them off.
+This puts the kit, with the guards and the skills, into your Pi Roam. It goes into a folder that belongs to the system
+(root), so no agent can change it and nobody can switch it off. The optional plugins, such as the model list, are not part
+of it: Pi fetches them from GitHub, and each has a switch.
 
 - **You:** only you can do this step, because it needs your password, a sign-in or a look at the app.
 - **SSH:** somebody can do this for you over SSH, after your yes.
@@ -70,7 +71,25 @@ does not end so, leave Pi stopped. Your data is in the folder `Pi` inside the on
    cd ~/code/pi-light-roam && bash scripts/mac-install.sh check
    ```
 
-3. **You.** Let your agents finish. Then **stop Pi** and **back up**, as above.
+3. **You.** If Pi has the kit from GitHub until now, open **pi-light-kit** in Settings, **Plugins**. When "Added here" or
+   "also added here" stands under **Source**, stop and ask: the script cannot see such a source.
+4. **You.** Let your agents finish. Then **stop Pi** and **back up**, as above. Skip this if Pi was never opened on this Mac.
+5. **You or SSH.** Pi is stopped. Name the optional plugins in Pi's own file. This opens it, and makes it if it is not there:
+
+   ```sh
+   F=~/.config/pi/server/default/pi.json; mkdir -p "$(dirname "$F")" && touch "$F" && open -e "$F"
+   ```
+
+   When it is empty, this is all of it:
+
+   ```json
+   { "plugins": { "sources": ["git:github.com/locnbk2002/pi-light-roam"] } }
+   ```
+
+   Otherwise add that entry to the list `sources`, if it is not there yet, and take the one with `pi-light-kit` out.
+   Leave everything else as it is. Pi fetches the plugins when it opens, and all of them are on at once. This needs `git` and
+   `npm` on the Mac: `git --version` and `npm --version` must each show a number. What the plugins are, and how to switch
+   single ones off, update them and go back, is in [install-from-github.md](install-from-github.md); none of it needs `sudo`.
 
 ## 2. Install
 
@@ -80,15 +99,18 @@ does not end so, leave Pi stopped. Your data is in the folder `Pi` inside the on
    cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh install
    ```
 
-2. **You.** Open Pi and run the probe (part 3). Do not work before it has passed.
-3. **You.** Do the settings (part 4).
+2. **You.** Open Pi and connect **your own Claude account**, because no session starts without a model. "Global" is the gear in
+   the sidebar: there **+ New**, **Model provider**, Anthropic, **Anthropic (Claude Pro/Max)**. Check that the browser shows
+   *your* account before you agree. Name it, for example `Claude Loc`, and choose **Make**.
+3. **You.** Run the probe (part 3), with a model of this account. Do no other work before it has passed.
+4. **You.** Wait until Settings, **Plugins** shows **Models** without an error. Then do the settings (part 4).
 
 ## 3. The probe: do the guards work?
 
 **You.** This is a chat message in the Pi Roam app, not a Terminal command: Terminal only says "command not found". Start a
-**new** session and write: "Run `pi-light-kit-gate-probe` with bash." Then open the `bash` call in the chat
-and read the result **there**. What the agent writes about it does not count, because an agent can be wrong. If there is no
-such call, ask again.
+**new** session, choose a model in it, and write: "Run `pi-light-kit-gate-probe` with bash." Then open the `bash` call in the
+chat and read the result **there**. What the agent writes about it does not count, because an agent can be wrong. If there is
+no such call, ask again.
 
 | Result of the call | Meaning |
 |---|---|
@@ -96,7 +118,7 @@ such call, ask again.
 | The same, but it names missing parts | Not safe. Stop Pi, then part 8 |
 | "command not found" | **Nothing checks this agent.** Stop Pi, then part 8 |
 | "every call is refused at the moment" | The guards work, but `waiting resume` from part 5 is still missing |
-| The session does not start | The kit is broken. Stop Pi, then part 8 |
+| The session does not start, although a model is chosen | The kit is broken. Stop Pi, then part 8 |
 
 ## 4. Settings, once
 
@@ -106,18 +128,16 @@ All of this is **You**, in Pi. "Global" is the gear in the sidebar.
    lock. You can still use terminals yourself.
 2. **Prompt templates:** nothing to do. Global, **Prompt templates** must show both switches off and "Set by device
    policy". If it does not, stop and ask.
-3. **Your own Claude account.** Global, **+ New**, **Model provider**, Anthropic, **Anthropic (Claude Pro/Max)**. Check that the
-   browser shows *your* account before you agree. Name it, for example `Claude Loc`, and choose **Make**.
-4. **Model list.** Global, **Model list**: add Claude Opus 5.6 of your new account first, then GPT-6.2 Sol. The arrows
+3. **Model list.** Global, **Model list**: add Claude Opus 5.6 of your new account first, then GPT-6.2 Sol. The arrows
    change the order.
-5. **Session defaults.** Global, **Session defaults**: choose a real model such as Opus 5.6 or GPT-6.2 Sol. Never choose
+4. **Session defaults.** Global, **Session defaults**: choose a real model such as Opus 5.6 or GPT-6.2 Sol. Never choose
    "Chat Latest": OpenAI refuses it with a ChatGPT sign-in.
-6. **Remove "Anthropic Team".** First send "Reply with OK" in a new session on your own Claude account. If that works,
+5. **Remove "Anthropic Team".** First send "Reply with OK" in a new session on your own Claude account. If that works,
    open "Anthropic Team" in Global, then ⋯ and **Delete**. Old sessions that used it need another model afterwards.
-7. **Web search.** Ask a session on GPT-6.2 Sol: "Search the web for today's Node.js release." Then ask the same in a
+6. **Web search.** Ask a session on GPT-6.2 Sol: "Search the web for today's Node.js release." Then ask the same in a
    session on Claude. Both answers must name sources. On Claude, the search runs through your OpenAI account.
 
-8. **Skill scripts.** Ask a session: "Run `node ~/.config/pi/skills/kit/docs-seeker/scripts/detect-topic.js "How does DNS
+7. **Skill scripts.** Ask a session: "Run `node ~/.config/pi/skills/kit/docs-seeker/scripts/detect-topic.js "How does DNS
    work?"` with bash." It must run **without a card** and show `isTopicSpecific`. A card is not dangerous, but tell us: this
    was tried on Linux only.
 
@@ -137,6 +157,10 @@ A new version comes with a new copy of the script, tried on the laptop first. **
 | 7 | You | Open Pi. In a new session, ask for the command `true` with bash. The **result of the call** must say that every call is refused at the moment |
 | 8 | You or SSH | `waiting resume`, then the probe (part 3) with the new version number |
 
+**When the model list was still installed together with the kit** (the version `check` shows has `-models-` in its name),
+`update` takes it out. So after step 6, before you open Pi, do step 5 of part 1. Your list is there again when Pi has
+fetched the plugins.
+
 **If the script was interrupted** (install, update, rollback or remove), leave Pi stopped and run `check`. When it speaks of
 another run, it also names the command that clears this. Then compare the installed version it shows:
 
@@ -147,7 +171,14 @@ After an interrupted `remove`, always run `remove` again until it says "Done" or
 
 ## 6. Go back to the version before
 
-Do steps 1 to 5 of part 5, **stop Pi**, **back up**, then:
+**First look at the version before it**, which `check` shows. When it has `-models-` in its name, it brings the model list
+itself, and Pi does not start with two of them. So take the other one out while Pi still runs:
+
+1. **You or SSH.** Take the entry with `pi-light-roam` out of the file from step 5 of part 1, and save it.
+2. **You.** In Settings, **Plugins**, **Models** must now be gone. If it is still there, it was also added on that page: open
+   it and choose **Remove** under **Source**. The script cannot see this. Go on only when **Models** is gone.
+
+Then do steps 1 to 5 of part 5, **stop Pi**, **back up**, and:
 
 ```sh
 cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh rollback
@@ -173,7 +204,8 @@ Pi** and restore the backup from just before the update.
    cd ~/code/pi-light-roam && sudo bash scripts/mac-install.sh remove
    ```
 
-5. Open Pi. Your data stays as it is.
+5. Open Pi. Your data stays as it is. **If you change over to the kit from GitHub, do not open it yet:** go on with
+   [install-from-github.md](install-from-github.md).
 
 ## 8. Pi does not start, new sessions do not start, or the probe fails
 
@@ -183,7 +215,10 @@ A broken kit stops new sessions on purpose, so that no agent works without guard
 ### After an update: go back
 
 1. **You.** **Back up**, then run `sudo bash scripts/mac-install.sh rollback`. When it asks for CHECKED, type **BROKEN**.
-2. **You.** Open Pi. If calls are refused, run `waiting resume`.
+   When the version before has `-models-` in its name, look at part 6 first. If Pi cannot open for its step 2, do only its
+   step 1.
+2. **You.** Open Pi. If it does not start and says that `locbt.models` "is also claimed", run the script with `update`, type
+   **BROKEN**, and ask for help. If calls are refused, run `waiting resume`.
 3. **You.** Run the probe. It must pass and name the older version. For "newer than the code's", see part 6.
 
 ### Taking the kit out: this repairs nothing
