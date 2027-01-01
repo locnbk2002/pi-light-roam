@@ -55,10 +55,16 @@ hold anything, so:
   the server's own configuration, the branches as they were at that moment, and the repository's lists of ignored files,
   attributes and sparse folders. Files on disk are read only from there, so Git sees no filter that the repository or
   your own Git configuration names, also not one added in that moment.
-- These folders are in `~/.cache/pi-git-graph` on that machine, which only your account can open. One that a stopped
-  server left behind goes at a later question, once it is ten minutes old.
-- Git gets no environment from Pi Roam but the place of programs (`PATH`) and of your own settings (`HOME`,
+- These folders are in `~/.cache/pi-git-graph` on that machine, which only your account can open. It has to be a real
+  folder of your account: with a link in its place the graph says so and stops. One that a stopped server left behind
+  goes at a later question, once it is ten minutes old. Only a folder with the server's own kind of name and the file it
+  puts in there is removed.
+- Git is started by its whole path: the first one in `PATH` that is not in the repository or in a folder the session
+  works in, also not through a link. With none left, the graph says that Git is not installed.
+- Git gets no environment from Pi Roam but the rest of `PATH` and the place of your own settings (`HOME`,
   `XDG_CONFIG_HOME`). Variables such as `GIT_DIR` or `GIT_CONFIG_COUNT` do not reach it.
+- A link is shown as the path it leads to, never as what is there. When a file, or a folder above it, becomes a link out
+  of the repository while its diff is read, the diff is refused.
 - Because filters are off, a file kept with one (Git LFS) can show as changed on disk when only its time changed.
 - Git runs without hooks, external diffs, text converters, file system monitors, signature checks, pagers and prompts,
   and fetches nothing.
@@ -75,9 +81,10 @@ What this does not cover:
   gives it nothing new.
 - For people with Read alone, the server checks before and after each answer where the repository and the links in its
   Git folder lead. Not noticed are: a program on the machine that swaps something and swaps it back within one answer, a
-  link in place of a single file among the loose objects, and hard links and mounts. A repository with more than 50,000
-  files in the folders it checks is refused.
-- It needs `sh` on the machine, so it does not run on Windows without one.
+  link in place of a single file among the loose objects, and hard links and mounts. Of a submodule whose history is
+  outside, the hash of its commit is shown, but nothing else. A repository with more than 50,000 files in the folders it
+  checks is refused.
+- It needs `/bin/sh` on the machine, so it does not run on Windows.
 
 Limits: 3,000 files in a commit or comparison, 1 MB for one diff, 100 stashes, 100 results in a search, 2,000 branches
 to choose from. In a repository with a very long history, `git commit-graph write --reachable` makes the pages load
