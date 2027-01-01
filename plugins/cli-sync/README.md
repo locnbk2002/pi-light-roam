@@ -29,6 +29,8 @@ Restart CLIs that are already open, or run `/reload` in them.
   there is none, the plugin makes one for that folder, Private and named after it. It makes none for a folder in the
   system's place for temporary files: without a project of yours, those sessions go to Global. Move a session, and it
   stays where you put it.
+- **A folder in the sidebar shows its 5 newest sessions** and the one you have open. "Show 3 more" below them shows the
+  others, "Show less" hides them again; this device remembers it for each folder. Global always shows all of its own.
 - **Coming from 0.1.0,** which put sessions without a project into Global: at the first start those move into the
   projects the plugin makes then, also one you had moved to Global yourself. The plugin never moves them into a project
   that was there before, whose people could read them then. Move those, and archived ones, yourself.
