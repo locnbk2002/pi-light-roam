@@ -181,8 +181,10 @@ export function RepositoryGraph({
 	const [comparing, setComparing] = useState<string>();
 	/** What became of the way to a commit, while there is something to say. */
 	const [way, setWay] = useState<"looking" | Reached>();
-	/** Where the last way led. */
+	/** Where a way led, until the list is there. */
 	const [goal, setGoal] = useState<Goal>();
+	// A newer one stays.
+	const forget = useCallback((reached: Goal) => setGoal((now) => (now === reached ? undefined : now)), []);
 	const going = useRef<AbortController>(undefined);
 	const view = useRef<HTMLDivElement>(null);
 	const details = useRef<HTMLElement>(null);
@@ -342,6 +344,7 @@ export function RepositoryGraph({
 							more={listing.next !== undefined}
 							onMore={older}
 							onPick={pick}
+							onReached={forget}
 							picked={picked}
 							start={comparing}
 						/>

@@ -68,6 +68,7 @@ export function CommitList({
 	picked,
 	start,
 	goal,
+	onReached,
 	more,
 	loading,
 	onMore,
@@ -79,6 +80,8 @@ export function CommitList({
 	/** The entry a comparison starts from, while the other one is chosen. */
 	readonly start: string | undefined;
 	readonly goal: Goal | undefined;
+	/** The list went to `goal`: it is not to go there again. */
+	readonly onReached: (goal: Goal) => void;
 	readonly more: boolean;
 	readonly loading: boolean;
 	readonly onMore: () => void;
@@ -128,17 +131,16 @@ export function CommitList({
 		if (moved !== element.scrollTop) element.scrollTop = moved;
 	}, [entries, height]);
 
-	// Once for each goal, when its row is drawn: that may be later than the goal is known.
-	const reached = useRef<Goal>(undefined);
+	// When the goal's row is drawn: that may be later than the goal is known.
 	useLayoutEffect(() => {
-		if (goal === undefined || reached.current === goal) return;
+		if (goal === undefined) return;
 		const at = entries.findIndex(({ key }) => key === goal.key);
 		if (at === -1) return;
-		reached.current = goal;
 		const element = scroller.current!;
 		element.scrollTop = at * height - element.clientHeight / 3;
 		setActive(goal.key);
-	}, [goal, entries, height]);
+		onReached(goal);
+	}, [goal, entries, height, onReached]);
 
 	useImperativeHandle(handle, () => ({
 		focus: () => scroller.current?.focus({ preventScroll: true }),
