@@ -1,8 +1,0 @@
-{
-  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-  "name": "locbt.web-search-test-wrapper",
-  "version": "0.0.0",
-  "title": "Wrapper around the web search",
-  "description": "For the tests of the web search: another plugin that changes a question on its way, or asks it twice.",
-  "requires": ["pi.harness"]
-}

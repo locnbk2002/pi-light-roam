@@ -1,7 +1,0 @@
-{
-  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-  "name": "locbt.effort-judge-test-hook",
-  "version": "0.0.0",
-  "title": "Level hook",
-  "description": "For this plugin's own tests: a hook that changes the thinking level of every subagent's start."
-}

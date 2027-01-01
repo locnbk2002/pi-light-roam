@@ -93,6 +93,3 @@ name.
 | `model-choice.ts`, `provider.ts` | Which model searches, and the way to it |
 | `request.ts`, `answer.ts` | The one request to OpenAI, and what the agent reads of the answer |
 | `deadline.ts` | The time limit for finding a model |
-
-`test/with-kit.test.ts` runs beside the real kit from `../pi-light-kit`, or from `PI_LIGHT_KIT=<checkout>`, whichever
-version that is. Without one it is skipped, and the other tests use a stand-in for the gate.
