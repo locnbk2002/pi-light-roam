@@ -124,10 +124,11 @@ export const NO_ACCOUNT = 90;
 /**
  * Sends a request, as one of several accounts if one is named. That account's sign-in goes from `gh` to `gh` in here, so
  * it never reaches the server; and the request comes in the environment, because every account of the machine could read
- * a command's arguments.
+ * a command's arguments. With `PI_MOST` only that many bytes of the answer's end leave the machine.
  */
 const SEND = `request=$PI_REQUEST
-unset PI_REQUEST
+most=$PI_MOST
+unset PI_REQUEST PI_MOST
 program=$1
 host=$2
 account=$3
@@ -139,7 +140,14 @@ if [ -n "$account" ]; then
 		*) GH_ENTERPRISE_TOKEN=$token; export GH_ENTERPRISE_TOKEN ;;
 	esac
 fi
-printf '%s' "$request" | "$program" "$@"`;
+if [ "$most" = 0 ]; then
+	printf '%s' "$request" | "$program" "$@"
+	exit
+fi
+# The program's own code goes around \`tail\`, through 3; the answer through 4.
+exec 4>&1
+code=$({ { printf '%s' "$request" | "$program" "$@"; echo "$?" >&3; } | tail -c "$most" >&4; } 3>&1)
+exit "$code"`;
 
 /** A machine's programs, as one call uses them. */
 export class Machine {
@@ -213,16 +221,20 @@ export class Machine {
 		return this.#away([this.#path(program), ...args], {}, context);
 	}
 
-	/** Runs `gh` or `glab` with `args` and the input `request`, as `account` of `host`; empty: as the one it uses itself. */
+	/**
+	 * Runs `gh` or `glab` with `args` and the input `request`, as `account` of `host`; empty: as the one it uses itself.
+	 * `most`: only so many bytes of the answer's end; 0: all.
+	 */
 	send(
 		program: "gh" | "glab",
 		at: { readonly host: string; readonly account: string },
 		args: readonly string[],
 		request: string,
 		context: Context,
+		most = 0,
 	): Promise<Output> {
 		const command = ["/bin/sh", "-c", SEND, "sh", this.#path(program), at.host, at.account, ...args];
-		return this.#away(command, { PI_REQUEST: request }, context);
+		return this.#away(command, { PI_REQUEST: request, PI_MOST: String(most) }, context);
 	}
 
 	#away(command: readonly string[], more: Readonly<Record<string, string>>, context: Context): Promise<Output> {

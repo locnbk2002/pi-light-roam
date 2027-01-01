@@ -1,7 +1,20 @@
 // What an adapter for one kind of host does; `github.ts` and `gitlab.ts` are the two.
 
 import type { Api } from "./api.ts";
-import type { Action, Details, Ref, Summary, Target } from "./contract.ts";
+import type {
+	Action,
+	Details,
+	File,
+	Files,
+	Job,
+	Ref,
+	Review,
+	Run,
+	RunAction,
+	Summary,
+	Target,
+	Which,
+} from "./contract.ts";
 
 /** What a host knows of a branch. */
 export type Branch = {
@@ -31,6 +44,26 @@ export type NewRequest = {
 /** What waits for an account. */
 export type Work = { readonly mine: Summary[]; readonly review: Summary[]; readonly cut: boolean };
 
+/** What was sent of a review; `failure` stopped it on the way. */
+export type Sent = { readonly comments: number; readonly body: boolean; readonly failure?: unknown };
+
+/** Which runs: of a branch, of the default one, or of all. */
+export type RunsOf = { readonly kind: "branch"; readonly branch: string } | { readonly kind: "default" | "all" };
+
+/** The most characters of one file's changes, and of all of a pull request. */
+const PATCH_MAX = 200_000;
+const PATCHES_MAX = 3_000_000;
+
+/** `files` without the changes that are too large to send to the page. */
+export function within(files: readonly File[]): File[] {
+	let left = PATCHES_MAX;
+	return files.map((file) => {
+		if (file.patch.length > Math.min(PATCH_MAX, left)) return { ...file, patch: "" };
+		left -= file.patch.length;
+		return file;
+	});
+}
+
 export type Adapter = {
 	/** What `repo`, and the one it is a fork of, have of `branch`, made from one of the repositories `heads` (in small letters). */
 	find(api: Api, repo: string, branch: string, heads: ReadonlySet<string>): Promise<Branch>;
@@ -38,6 +71,16 @@ export type Adapter = {
 	act(api: Api, ref: Ref, action: Action): Promise<void>;
 	/** Makes one; answers its number. */
 	create(api: Api, request: NewRequest): Promise<number>;
+	/** The newest of `repo`, the one changed last first. */
+	list(api: Api, repo: string, which: Which): Promise<{ readonly requests: Summary[]; readonly cut: boolean }>;
+	files(api: Api, ref: Ref): Promise<Files>;
+	/** Sends a review; refused whole as long as nothing was sent. */
+	review(api: Api, ref: Ref, review: Review): Promise<Sent>;
+	runs(api: Api, repo: string, of: RunsOf): Promise<{ readonly runs: Run[]; readonly may: boolean }>;
+	jobs(api: Api, repo: string, run: string): Promise<{ readonly jobs: Job[]; readonly cut: boolean }>;
+	/** The last bytes of a job's log, `most` of them, as the host keeps it. */
+	log(api: Api, repo: string, job: string, most: number): Promise<string>;
+	control(api: Api, repo: string, action: RunAction): Promise<void>;
 	/** How much the account may do in `repo`, more for a higher number; 0: it does not see it. */
 	rank(api: Api, repo: string): Promise<number>;
 	/** The open ones of the account, and those that wait for its review. */

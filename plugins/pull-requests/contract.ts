@@ -82,14 +82,70 @@ export const Thread = obj({
 });
 export type Thread = Static<typeof Thread>;
 
+/** What a host numbers: a run or one of its jobs. */
+export const HostId = str({ pattern: "^[0-9]{1,20}$" });
+
+const CheckState = oneOf("passed", "failed", "running", "waiting", "skipped");
+
 /** A check, status or job at the newest commit. `id` is another one when it runs again. */
 export const Check = obj({
 	id: str(),
 	name: str(),
-	state: oneOf("passed", "failed", "running", "waiting", "skipped"),
+	state: CheckState,
 	url: str(),
+	/** The job whose log can be read, and its repository. */
+	job: opt(obj({ repo: RepoName, id: HostId })),
 });
 export type Check = Static<typeof Check>;
+
+/** A GitHub workflow run or a GitLab pipeline. */
+export const Run = obj({
+	id: HostId,
+	name: str(),
+	branch: str(),
+	/** What started it, in the host's word. */
+	event: str(),
+	state: CheckState,
+	at: EpochMs,
+	url: str(),
+	/** Whether what failed in it can run again, and whether it can be stopped. */
+	again: bool(),
+	stop: bool(),
+});
+export type Run = Static<typeof Run>;
+
+export const Job = obj({
+	id: HostId,
+	name: str(),
+	state: CheckState,
+	url: str(),
+	/** Whether there is a log to read yet. */
+	log: bool(),
+	again: bool(),
+	stop: bool(),
+});
+export type Job = Static<typeof Job>;
+
+/** What a person does to a run or a job. */
+export const RunAction = obj({ kind: oneOf("retryRun", "cancelRun", "retryJob", "cancelJob"), id: HostId });
+export type RunAction = Static<typeof RunAction>;
+
+/** A changed file. */
+export const File = obj({
+	path: str(),
+	/** Its name before, when that was another one. */
+	from: opt(str()),
+	state: oneOf("added", "removed", "renamed", "modified"),
+	added: int({ min: 0 }),
+	removed: int({ min: 0 }),
+	/** The changes as Git writes them, from the first `@@`; empty for a binary or too large file. */
+	patch: str(),
+});
+export type File = Static<typeof File>;
+
+/** The changes of a pull request at `head`. */
+export const Files = obj({ head: union([Hash, lit("")]), files: arr(File), cut: bool() });
+export type Files = Static<typeof Files>;
 
 export const MergeMethod = oneOf("merge", "squash", "rebase");
 export type MergeMethod = Static<typeof MergeMethod>;
@@ -113,6 +169,8 @@ export const Details = obj({
 		approvers: arr(str()),
 		/** Whether the account may approve it now. */
 		offered: bool(),
+		/** Whether it may ask for changes. */
+		changes: bool(),
 	}),
 	checks: arr(Check),
 	threads: arr(Thread),
@@ -161,6 +219,23 @@ export const Found = union([
 ]);
 export type Found = Static<typeof Found>;
 
+/** The repositories on hosts that a folder's remotes lead to, the one of its branch first. */
+export const Places = union([
+	obj({ kind: lit("noRepository") }),
+	obj({ kind: lit("noHost"), hosts: arr(str()) }),
+	obj({
+		kind: lit("ready"),
+		/** Empty for a detached HEAD. */
+		branch: str(),
+		places: arr(obj({ host: HostName, provider: Provider, repo: RepoName }), { min: 1 }),
+	}),
+]);
+export type Places = Static<typeof Places>;
+
+/** Which pull requests of a repository are listed: `mine` in any state. */
+export const Which = oneOf("open", "review", "mine", "merged");
+export type Which = Static<typeof Which>;
+
 /** The most repositories listed of one folder. */
 export const REPOSITORIES_MAX = 200;
 
@@ -187,11 +262,37 @@ export const Action = union([
 ]);
 export type Action = Static<typeof Action>;
 
+/** A comment on one line of a file. A kept line has both numbers, an added one `new`, a removed one `old`. */
+export const LineComment = obj({
+	path: str({ min: 1, max: 4096 }),
+	from: opt(str({ min: 1, max: 4096 })),
+	old: opt(int({ min: 1 })),
+	new: opt(int({ min: 1 })),
+	body: Body,
+});
+export type LineComment = Static<typeof LineComment>;
+
+/** The most comments of one review. */
+export const COMMENTS_MAX = 50;
+
+export const Verdict = oneOf("comment", "approve", "changes");
+export type Verdict = Static<typeof Verdict>;
+
+/** A review of the changes at `head`. */
+export const Review = obj({
+	head: Hash,
+	verdict: Verdict,
+	body: str({ max: 30_000 }),
+	comments: arr(LineComment, { max: COMMENTS_MAX }),
+});
+export type Review = Static<typeof Review>;
+
 /** Whether the session's agent is woken by a pull request. `stopped`: it was, until too many messages. */
 export const Watching = oneOf("off", "on", "stopped");
 export type Watching = Static<typeof Watching>;
 
 const AT = { machine: MachineId, ref: Ref };
+const IN = { machine: MachineId, host: HostName, repo: RepoName };
 
 /**
  * The pull requests of a session, for a person present in it with Use of the machine: everything is read and done with
@@ -211,6 +312,31 @@ export const PullRequests = pullRequestsPlugin.remote("session", {
 		read: method(obj(AT), obj({ details: Details, login: str(), logins: arr(str()), watching: Watching })),
 		/** `login`: the account the person sees; it is done as that one or not at all. */
 		act: method(obj({ ...AT, login: Login, action: Action })),
+		/** The repositories on hosts that the folder's remotes lead to. */
+		places: method(obj({ at: LocationInput }), Places),
+		/** The newest pull requests of a repository. */
+		list: method(obj({ ...IN, which: Which }), obj({ requests: arr(Summary), cut: bool(), login: str() })),
+		/** The changed files of one. */
+		files: method(obj(AT), Files),
+		/**
+		 * Sends a review. `comments` tells how many of its comments were sent, in their order, and `body` whether its text
+		 * was: GitLab takes them one by one, so `why` may have stopped it on the way.
+		 */
+		review: method(
+			obj({ ...AT, login: Login, review: Review }),
+			obj({ comments: int({ min: 0 }), body: bool(), why: opt(MessageSchema) }),
+		),
+		/** The newest runs: of `branch`, of the default branch, or of all. `may`: the account may start and stop them. */
+		runs: method(
+			obj({ ...IN, of: union([obj({ kind: lit("branch"), branch: BranchName }), obj({ kind: oneOf("default", "all") })]) }),
+			obj({ runs: arr(Run), login: str(), may: bool() }),
+		),
+		/** The jobs of a run. */
+		jobs: method(obj({ ...IN, run: HostId }), obj({ jobs: arr(Job), cut: bool() })),
+		/** The end of a job's log. */
+		log: method(obj({ ...IN, job: HostId }), obj({ text: str(), cut: bool() })),
+		/** Runs again what failed, or stops what runs. */
+		control: method(obj({ ...IN, login: Login, action: RunAction })),
 		/** Makes one of `branch`, if that is still checked out in `at`. */
 		create: method(
 			obj({
