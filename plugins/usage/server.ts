@@ -13,30 +13,31 @@ import {
 	BACKGROUND_CONTEXT,
 	bool,
 	constant,
-	type Ctx,
 	defineFacet,
 	deny,
 	type FacetHost,
 	map,
 	method,
 	obj,
-	PI_WORKSPACE,
 	type PiRoamPrincipal,
-	PluginError,
-	type SessionId,
+	SessionId,
 	type Watchable,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { ModelProvider, ProviderId, SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { callerKey, type InterfaceHolder, ServerRuntime, SessionAccess, thingAs } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, ServerRuntime, SessionAccess, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { ask } from "./ask.ts";
 import { SessionUsage } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { usagePlugin } from "./plugin.ts";
 import { afterReading, isDue, type Outcome, Reading, type Service, usageAt } from "./readings.ts";
+import { accountOf } from "./sign-in.ts";
 
 /** How often a session that somebody holds looks whether an account is due, in ms. */
 const LOOK_MS = 60_000;
+
+/** How long an account may be due before its numbers count as waiting for the next reading, in ms. */
+const DUE_MS = 2 * LOOK_MS;
 
 /** How long one reading takes at most, in ms. */
 const READ_MS = 20_000;
@@ -47,8 +48,8 @@ const Reader = usagePlugin.local("reader", {
 	params: {},
 	members: {
 		readings: map(Reading),
-		/** Reads those of `providers` that are due, and returns when that is done. `person`: someone asked for it. */
-		look: method(obj({ providers: arr(ProviderId), person: bool() })),
+		/** Reads those of `providers`, which `session` may use, that are due, and returns when that is done. `person`: someone asked for it. */
+		look: method(obj({ session: SessionId, providers: arr(ProviderId), person: bool() })),
 	},
 });
 
@@ -62,7 +63,7 @@ export default defineFacet((host) => {
 			const clock = self.writable(Date.now());
 			// At once, and when the list changes.
 			self.on(models.providers, async ({ value: providers }, ctx) => {
-				await reader.look({ providers, person: false }, ctx);
+				await reader.look({ session, providers, person: false }, ctx);
 			});
 			self.onLive(async (ctx) => {
 				const stop = ctx.abortSignal;
@@ -73,20 +74,20 @@ export default defineFacet((host) => {
 						return;
 					}
 					clock.set(Date.now());
-					await reader.look({ providers: models.providers.value, person: false }, ctx);
+					await reader.look({ session, providers: models.providers.value, person: false }, ctx);
 				}
 			});
 			return {
 				complete: self.derive(
 					[models.complete, models.providers, reader.readings, clock],
 					([complete, providers, readings, now]) =>
-						complete && providers.every((id) => readings[id] !== undefined && !isDue(readings[id], now, false)),
+						complete && providers.every((id) => readings[id] !== undefined && !isDue(readings[id], now - DUE_MS, false)),
 				),
 				accounts: self.derive([models.providers, reader.readings, clock], ([providers, readings, now]) =>
 					providers.flatMap((id) => (readings[id] === undefined ? [] : [usageAt(id, readings[id], now)])),
 				),
 				readAgain: async (_args, ctx) => {
-					await reader.look({ providers: models.providers.value, person: true }, ctx);
+					await reader.look({ session, providers: models.providers.value, person: true }, ctx);
 					clock.set(Date.now());
 					return null;
 				},
@@ -97,40 +98,45 @@ export default defineFacet((host) => {
 });
 
 function serveReader(host: FacetHost<PiRoamPrincipal>): void {
+	// Outlives the reader, which is gone whenever nobody holds the usage: the next one must not ask at once again.
+	let kept: Record<string, Reading> = {};
 	host.serve(Reader, (_params, self) => {
 		const runtime = self.registry(ServerRuntime);
 		const asProvider = thingAs(self, ModelProvider);
-		const readings = self.writable<Record<string, Reading>>({});
+		const readings = self.writable(kept);
+		// After an update of this plugin the object still has its readings, and this code none yet.
+		kept = { ...readings.value, ...kept };
 		const running = new Map<ProviderId, Promise<void>>();
 
-		const readOne = async (provider: ProviderId): Promise<void> => {
+		const readOne = async (provider: ProviderId, session: SessionId): Promise<void> => {
 			// Not with the caller's context: others wait for the same reading.
 			const late = AbortSignal.timeout(READ_MS);
-			let service: Service = readings.value[provider]?.service ?? "other";
+			let service: Service = kept[provider]?.service ?? "other";
 			let outcome: Outcome;
 			try {
 				outcome = await runtime.value.host.root(async (root) => {
-					const found = await accountOf(provider, asProvider, root);
+					const found = await accountOf(provider, session, asProvider, root);
 					service = found.service;
 					return found.token === undefined ? found.outcome : ask(found.service, found.token, late);
 				}, withAbortSignal(late, BACKGROUND_CONTEXT));
 			} catch {
 				outcome = { kind: "failed", why: "unreachable" };
 			}
-			const reading = afterReading(readings.value[provider], service, outcome, Date.now());
-			readings.set({ ...readings.value, [provider]: reading });
+			const reading = afterReading(kept[provider], service, outcome, Date.now());
+			kept = { ...kept, [provider]: reading };
+			readings.set(kept);
 		};
 
 		return {
 			readings: self.derive([readings], ([now]) => now),
-			look: async ({ providers, person }) => {
+			look: async ({ session, providers, person }) => {
 				const now = Date.now();
 				await Promise.all(
 					providers.map((provider) => {
 						const under = running.get(provider);
 						if (under !== undefined) return under;
-						if (!isDue(readings.value[provider], now, person)) return undefined;
-						const started = readOne(provider).finally(() => running.delete(provider));
+						if (!isDue(kept[provider], now, person)) return undefined;
+						const started = readOne(provider, session).finally(() => running.delete(provider));
 						running.set(provider, started);
 						return started;
 					}),
@@ -139,37 +145,6 @@ function serveReader(host: FacetHost<PiRoamPrincipal>): void {
 			},
 		};
 	});
-}
-
-/** An account to ask for, with its sign-in for this one request; or what is known without asking. */
-type Found =
-	| { readonly service: "claude" | "chatgpt"; readonly token: string }
-	| { readonly service: Service; readonly token?: undefined; readonly outcome: Outcome };
-
-const SERVICES: Readonly<Record<string, "claude" | "chatgpt">> = { anthropic: "claude", "openai-codex": "chatgpt" };
-
-async function accountOf(
-	provider: ProviderId,
-	asProvider: InterfaceHolder<typeof ModelProvider>,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<Found> {
-	const ref = await asProvider({ workspace: PI_WORKSPACE, thing: provider }, ctx);
-	const { providerType, method, status } = ref.info.value;
-	const service = Object.hasOwn(SERVICES, providerType) ? SERVICES[providerType] : undefined;
-	if (service === undefined) return { service: "other", outcome: { kind: "no-usage" } };
-	// A key is paid by use and has no such limits.
-	if (method !== "oauth") return { service, outcome: { kind: "no-usage" } };
-	const failed = (why: "sign-in" | "own-settings"): Found => ({ service, outcome: { kind: "failed", why } });
-	if (status === "signInAgain" || ref.authorize === undefined) return failed("sign-in");
-	try {
-		const token = (await ref.authorize({}, ctx)).auth.apiKey;
-		return token === undefined || token === "" ? failed("sign-in") : { service, token };
-	} catch (error) {
-		// With an address, headers or models of its own it signs only for one model's requests, to that address.
-		if (error instanceof PluginError && error.code === "pi.providers.needs-model") return failed("own-settings");
-		if (ref.info.value.status === "signInAgain") return failed("sign-in");
-		return { service, outcome: { kind: "failed", why: "unreachable" } };
-	}
 }
 
 const LET_IN = allow({});

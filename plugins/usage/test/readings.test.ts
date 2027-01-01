@@ -27,6 +27,7 @@ describe("what the providers say", () => {
 			...LIMITS,
 			seven_day_sonnet: null,
 			seven_day_oauth_apps: { utilization: 1 },
+			seven_day_cowork: { utilization: 1 },
 			limits: [
 				{ kind: "weekly_scoped", percent: 61, resets_at: null, scope: { model: { display_name: "Fable" } } },
 				{ kind: "weekly_scoped", percent: 9, resets_at: null, scope: { model: { display_name: "Opus" } } },

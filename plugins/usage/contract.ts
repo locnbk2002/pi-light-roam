@@ -56,7 +56,7 @@ export type UsageState = Static<typeof UsageState>;
  * - `refused`: the provider refused the request, or asked to wait.
  * - `unreachable`: no answer, or an error of the provider.
  * - `unreadable`: an answer that is not understood.
- * - `own-settings`: the provider has an address, headers or models of its own in Pi Roam, so its sign-in is not sent.
+ * - `own-settings`: the provider is set up in Pi Roam with an address of its own, so its sign-in is not sent.
  */
 export const UsageFailure = oneOf("sign-in", "refused", "unreachable", "unreadable", "own-settings");
 export type UsageFailure = Static<typeof UsageFailure>;
