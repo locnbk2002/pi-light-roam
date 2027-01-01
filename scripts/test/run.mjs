@@ -24,6 +24,9 @@ const LONG = [
 /** What a file with a real server takes at its peak, in GB. */
 const EACH = 0.8;
 
+/** When a case counts as hanging, in ms. Far more than any takes, as a busy machine makes them many times slower. */
+const HANGS = 300_000;
+
 const { values, positionals } = parseArgs({
 	allowPositionals: true,
 	options: { "test-concurrency": { type: "string" }, "test-name-pattern": { type: "string", multiple: true } },
@@ -39,7 +42,7 @@ const fitting = Math.max(1, Math.min(availableParallelism() - 1, Math.floor(MEMO
 const concurrency = Number(values["test-concurrency"] ?? fitting);
 if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("--test-concurrency takes a number from 1 on");
 console.log(`${files.length} files, ${concurrency} at a time (${MEMORY.toFixed(1)} GB)`);
-run({ files, concurrency, timeout: 120_000, testNamePatterns: values["test-name-pattern"] })
+run({ files, concurrency, timeout: HANGS, testNamePatterns: values["test-name-pattern"] })
 	.on("test:fail", () => {
 		process.exitCode = 1;
 	})
