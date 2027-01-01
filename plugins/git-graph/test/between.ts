@@ -2,22 +2,24 @@
 import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 
 /**
- * Runs `work` while `happens` is called before each Git command on this device, with its arguments. `env` is what the
- * commands find in their environment besides what they are given. Answers the commands' arguments.
+ * Runs `work` while `happens` is called before each Git command on this device, with its arguments; what it answers runs
+ * in the command's place. `service` is what the environment of Pi Roam's own process has besides: a command finds it
+ * there unless it asks not to inherit any. Answers the commands' arguments.
  */
 export async function between(
-	happens: (args: readonly string[]) => void,
+	happens: (args: readonly string[]) => readonly string[] | void,
 	work: () => Promise<void>,
-	env: Readonly<Record<string, string>> = {},
+	service: Readonly<Record<string, string>> = {},
 ): Promise<(readonly string[])[]> {
 	const commands: (readonly string[])[] = [];
 	const { prototype } = NodeExecutionEnv;
 	const { exec } = prototype;
 	prototype.exec = function (command, options, context) {
-		if (typeof command === "string" || command[0] !== "git") return exec.call(this, command, options, context);
+		const inherited = options?.inheritEnv === false ? {} : service;
+		const given = { ...options, env: { ...inherited, ...options?.env } };
+		if (typeof command === "string" || command[0] !== "git") return exec.call(this, command, given, context);
 		commands.push(command);
-		happens(command);
-		return exec.call(this, command, { ...options, env: { ...env, ...options?.env } }, context);
+		return exec.call(this, happens(command) ?? command, given, context);
 	};
 	try {
 		await work();

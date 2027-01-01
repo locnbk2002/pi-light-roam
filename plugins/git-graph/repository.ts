@@ -40,9 +40,12 @@ const MB = 1024 * KB;
 /** The most characters of a commit's message. */
 const MESSAGE_MAX = 256 * KB;
 
-/** What `git status` says; it reads the files whose time changed, and unlike `git diff` leaves the index alone. */
+/**
+ * What `git status` says; it reads the files whose time changed, and unlike `git diff` leaves the index alone. It names
+ * what is staged by its hash, so its words change with that too.
+ */
 function statusOf(git: Git) {
-	const how = ["--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"];
+	const how = ["--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"];
 	return git.must(["status", ...how], 8 * MB);
 }
 
@@ -57,7 +60,7 @@ export async function stateOf({ git, names: { mark, head, branch }, editsOf }: S
 }
 
 /** The branches to choose from: local ones first. */
-export function branchesOf({ names }: Snapshot): { branches: Label[]; cut: boolean } {
+export function branchesOf(names: Names): { branches: Label[]; cut: boolean } {
 	const branches = names.refs.map(({ label }) => label).filter(({ kind }) => kind !== "tag");
 	return { branches: branches.slice(0, BRANCHES_MAX), cut: branches.length > BRANCHES_MAX };
 }

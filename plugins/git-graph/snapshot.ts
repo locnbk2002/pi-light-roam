@@ -2,15 +2,15 @@
 //
 // The repository's own configuration can change between any two commands, and with it the programs Git runs. So the
 // server reads the names (branches, tags, HEAD, stashes) once, and then works in a Git folder of its own: a new, empty
-// one in the machine's temporary folder with a configuration the server wrote, HEAD and the branches' commits fixed as
-// they were read. Of the repository it uses only the objects, the index and the files. No command in there can see a
-// filter the repository or the person configured, and none can see a branch move.
+// one with a configuration the server wrote, HEAD and the branches' commits fixed as they were read. Of the repository
+// it uses only the objects, the index and the files, and has a copy of the lists that say how to read them. No command
+// in there can see a filter the repository or the person configured, and none can see a branch move.
 
-import { createHash } from "node:crypto";
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/pi-roam/v1";
+import { createHash, randomUUID } from "node:crypto";
+import { BACKGROUND_CONTEXT, type Context, reportError } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import { LOG_FORMAT, type LogCommit, logCommits, REF_FORMAT, type Ref, refsOf } from "./git-parse.ts";
-import { Git, refusal } from "./git-run.ts";
+import { Git, type Host, refusal } from "./git-run.ts";
 import { messages } from "./messages.ts";
 import { type Place, smallFile } from "./place.ts";
 
@@ -29,6 +29,8 @@ export type Names = {
 	readonly head: string;
 	readonly branch: string;
 	readonly stashes: readonly LogCommit[];
+	/** The commits a shallow clone ends at, as its file says them. */
+	readonly shallow: string;
 	/** Changes with any of the above. */
 	readonly mark: string;
 };
@@ -54,15 +56,18 @@ export type Snapshot = {
 	editsOf(paths: readonly string[]): Promise<string>;
 };
 
-/** What `work` answers about the repository at `place`, in the history of `chosen` branches (all without). */
-export async function withSnapshot<T>(
-	env: ExecutionEnv,
-	place: Place,
-	{ chosen, limited }: { readonly chosen: readonly string[] | undefined; readonly limited: boolean },
-	context: Context,
-	work: (snapshot: Snapshot) => Promise<T>,
-): Promise<T> {
-	const theirs = new Git(env, place.root, context, {
+/** What a question needs of a snapshot. */
+export type Asked = {
+	/** The branches whose history it is about; all without. */
+	readonly chosen: readonly string[] | undefined;
+	/** It walks the history, so the branches are written down. */
+	readonly walks: boolean;
+	readonly limited: boolean;
+};
+
+/** Git in the repository at `place` itself, where no file on disk may be read. */
+function theirsAt(host: Host, place: Place, context: Context): Git {
+	return new Git(host, place.root, context, {
 		env: {
 			GIT_DIR: place.own,
 			GIT_COMMON_DIR: place.shared,
@@ -71,35 +76,56 @@ export async function withSnapshot<T>(
 		},
 		options: [],
 	});
-	const [names, options, ignored] = await Promise.all([
-		namesOf(theirs),
-		settingsOf(theirs),
-		smallFile(env, place.exclude, context),
+}
+
+/** What `work` answers about the repository at `place`. */
+export async function withSnapshot<T>(
+	host: Host,
+	place: Place,
+	{ chosen, walks, limited }: Asked,
+	context: Context,
+	work: (snapshot: Snapshot) => Promise<T>,
+): Promise<T> {
+	const { env } = host;
+	const lists = [place.exclude, place.attributes, place.sparse];
+	const [names, options, ...texts] = await Promise.all([
+		namesAt(host, place, context),
+		settingsOf(theirsAt(host, place, context)),
+		...lists.map((path) => smallFile(env, path, context)),
 	]);
 	const all = startsOf(names, undefined);
 	const starts = chosen === undefined ? all : startsOf(names, chosen);
-	const made = await env.createTempDir("pi-git-graph-", context);
-	if (!made.ok) throw refusal(messages.message("failed", made.error.message));
-	const folder = made.value;
-	const write = async (name: string, text: string) => must(await env.writeFile(`${folder}/${name}`, text, context));
+	const folder = `${host.scratch}/${randomUUID()}`;
 	try {
-		for (const name of ["refs", "info"]) must(await env.createDir(`${folder}/${name}`, undefined, context));
-		const refs = (from: From, hashes: readonly string[]) =>
-			hashes.map((hash, at) => `${hash} refs/${from}/${at}\n`).join("");
-		await Promise.all([
-			write("config", configOf(place.format)),
-			write("HEAD", `${names.head || "ref: refs/heads/none"}\n`),
-			write("packed-refs", refs("all", all) + refs("chosen", starts)),
-			write("info/exclude", ignored ?? ""),
-		]);
-		const git = new Git(env, place.root, context, {
+		must(await env.createDir(`${folder}/refs`, undefined, context));
+		const [exclude = "", attributes = "", sparse = ""] = texts;
+		const files: [string, string][] = [
+			["config", configOf(place.format)],
+			["HEAD", `${names.head || "ref: refs/heads/none"}\n`],
+			["shallow", names.shallow],
+			["info/exclude", exclude],
+			// The drivers these name have no program here.
+			["info/attributes", attributes],
+			["info/sparse-checkout", sparse],
+		];
+		if (walks || limited) files.push(["packed-refs", refsFile("all", all) + refsFile("chosen", starts)]);
+		const writing = files
+			// Git takes an empty one for a history that ends nowhere.
+			.filter(([name, text]) => name !== "shallow" || text !== "")
+			.map(([name, text]) => env.writeFile(`${folder}/${name}`, text, context));
+		// All of them end before one that failed counts: a file still being written would bring the folder back.
+		const written = await Promise.allSettled([...writing, sweep(host, folder, context)]);
+		for (const each of written) {
+			if (each.status === "rejected") throw each.reason;
+			if (each.value !== undefined) must(each.value);
+		}
+		const git = new Git(host, place.root, context, {
 			env: {
 				GIT_DIR: folder,
 				GIT_COMMON_DIR: folder,
 				GIT_OBJECT_DIRECTORY: place.objects,
 				GIT_WORK_TREE: place.root,
 				GIT_INDEX_FILE: place.index,
-				GIT_SHALLOW_FILE: place.shallow,
 				GIT_CONFIG_GLOBAL: "/dev/null",
 			},
 			options,
@@ -114,9 +140,30 @@ export async function withSnapshot<T>(
 			editsOf: (paths) => editsOf(env, place.root, paths, context),
 		});
 	} finally {
-		// Also when the page has gone meanwhile.
-		await env.remove(folder, { recursive: true, force: true }, BACKGROUND_CONTEXT);
+		await removed(host, folder);
 	}
+}
+
+/** Removes `folder`, also when the page has gone meanwhile. What stays is tried again at a later question. */
+async function removed({ env }: Host, folder: string): Promise<void> {
+	const gone = await env.remove(folder, { recursive: true, force: true }, BACKGROUND_CONTEXT);
+	if (!gone.ok) reportError(`git-graph: the folder ${folder} was not removed`, gone.error, BACKGROUND_CONTEXT);
+}
+
+/** How much older than a new folder one is that no question still uses, in milliseconds. */
+const ABANDONED_MS = 10 * 60 * 1000;
+
+/** Removes the folders of a server that ended before it could. `folder` is new: it tells the machine's own time. */
+async function sweep(host: Host, folder: string, context: Context): Promise<undefined> {
+	const [now, all] = await Promise.all([host.env.fileInfo(folder, context), host.env.listDir(host.scratch, context)]);
+	if (!now.ok || !all.ok) return;
+	for (const { path, mtimeMs } of all.value)
+		if (now.value.mtimeMs - mtimeMs > ABANDONED_MS) await removed(host, path);
+}
+
+/** `hashes` as the file Git keeps branches in, below `refs/<from>`. */
+function refsFile(from: From, hashes: readonly string[]): string {
+	return hashes.map((hash, at) => `${hash} refs/${from}/${at}\n`).join("");
 }
 
 function must<T>(result: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error }): T {
@@ -129,15 +176,22 @@ function configOf(format: string): string {
 	return format === "sha1" ? core : `${core}[extensions]\n\tobjectFormat = ${format}\n`;
 }
 
-/** The settings that say how files on disk compare with committed ones, and which are ignored. None names a program. */
-const SETTINGS = "autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|trustctime|checkstat|excludesfile";
+/**
+ * The settings that say how files on disk compare with committed ones, which are ignored and which are left out of a
+ * sparse checkout. None names a program.
+ */
+const SETTINGS = [
+	"^core\\.(autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|trustctime|checkstat)$",
+	"^core\\.(excludesfile|attributesfile|sparsecheckout|sparsecheckoutcone)$",
+	"^index\\.sparse$",
+].join("|");
 
 /** `SETTINGS` as options for a Git that does not read the configuration they are from. */
 async function settingsOf(git: Git): Promise<string[]> {
 	const [version, asked] = await Promise.all([
 		git.must(["version"], KB),
 		// It fails when there is none.
-		git.run(["config", "--null", "--get-regexp", `^core\\.(${SETTINGS})$`], MB),
+		git.run(["config", "--null", "--get-regexp", SETTINGS], MB),
 	]);
 	const [, major, minor] = /(\d+)\.(\d+)/.exec(version.text) ?? [];
 	// Git before 2.32 would read the person's configuration all the same.
@@ -151,20 +205,25 @@ async function settingsOf(git: Git): Promise<string[]> {
 /** As `LOG_FORMAT`, with what the stash was called in place of its commit's subject. */
 const STASH_FORMAT = LOG_FORMAT.replace("%s", "%gs");
 
-async function namesOf(git: Git): Promise<Names> {
-	const [refs, head, symbolic, stashes] = await Promise.all([
+/** The names of the repository at `place` now. */
+export async function namesAt(host: Host, place: Place, context: Context): Promise<Names> {
+	const git = theirsAt(host, place, context);
+	const [refs, head, symbolic, stashes, shallow] = await Promise.all([
 		git.must(["for-each-ref", REF_FORMAT, "refs/heads", "refs/remotes", "refs/tags"], 32 * MB),
 		git.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], KB),
 		git.run(["symbolic-ref", "--quiet", "HEAD"], 4 * KB),
 		// It fails when there is none.
 		git.run(["log", "--walk-reflogs", ...LOG_FLAGS, STASH_FORMAT, `-n${STASHES_MAX}`, "refs/stash", "--"], MB),
+		smallFile(host.env, place.shallow, context),
 	]);
-	const told = [refs.text, head.text, symbolic.text, stashes.text];
+	if (shallow === undefined) throw refusal(messages.message("failed", "its list of shallow commits is too long"));
+	const told = [refs.text, head.text, symbolic.text, stashes.text, shallow];
 	return {
 		refs: refsOf(refs.text),
 		head: head.code === 0 ? head.text.trim() : "",
 		branch: symbolic.code === 0 ? symbolic.text.replace(/\n$/, "").replace(/^refs\/heads\//, "") : "",
 		stashes: stashes.code === 0 ? logCommits(stashes.text) : [],
+		shallow,
 		mark: digest(told.join("\0\0")),
 	};
 }

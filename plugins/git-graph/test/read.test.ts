@@ -83,11 +83,16 @@ describe("changed files", () => {
 
 describe("the files on disk", () => {
 	it("tells new files, conflicts and touched ones apart, and drops a cut path", () => {
-		const text = ["?? a b", "M  staged", " M disk", "UU both", "AA twice", "DU gone", "?? cu"].join("\0");
+		const plain = (letters: string, path: string) => `1 ${letters} N... 100644 100644 100644 ${A} ${B} ${path}`;
+		const conflict = (letters: string, path: string) =>
+			`u ${letters} N... 100644 100644 100644 100644 ${A} ${B} ${A} ${path}`;
+		const staged = plain("M.", "staged");
+		const changed = [staged, plain(".M", "on disk"), conflict("UU", "both"), conflict("DU", "is gone")];
+		const text = ["? a b", ...changed, "? cu"].join("\0");
 		const disk = onDisk(text);
-		assert.deepEqual([disk.count, disk.fresh], [6, ["a b"]]);
-		assert.deepEqual([...disk.conflicts], ["both", "twice", "gone"]);
-		assert.deepEqual([...disk.touched], ["disk", "both", "twice", "gone"]);
+		assert.deepEqual([disk.count, disk.fresh], [5, ["a b"]]);
+		assert.deepEqual([...disk.conflicts], ["both", "is gone"]);
+		assert.deepEqual([...disk.touched], ["on disk", "both", "is gone"]);
 	});
 });
 

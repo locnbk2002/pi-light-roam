@@ -93,7 +93,10 @@ export type OnDisk = {
 	readonly touched: ReadonlySet<string>;
 };
 
-/** The files `git status --porcelain -z --no-renames` printed: two letters, for the index and for the disk, and a path. */
+/**
+ * The files `git status --porcelain=v2 -z --no-renames` printed: a sign for the kind of entry, two letters for the index
+ * and for the disk (a dot: unchanged), then modes and hashes, and the path.
+ */
 export function onDisk(text: string): OnDisk {
 	const entries = text.split("\0");
 	// After the last NUL comes nothing, or a path that was cut.
@@ -102,10 +105,15 @@ export function onDisk(text: string): OnDisk {
 	const conflicts = new Set<string>();
 	const touched = new Set<string>();
 	for (const entry of entries) {
-		const [letters, path] = [entry.slice(0, 2), entry.slice(3)];
-		if (letters === "??") fresh.push(path);
-		else if (letters[1] !== " ") touched.add(path);
-		if (/U|AA|DD/.test(letters)) conflicts.add(path);
+		const kind = entry[0];
+		if (kind === "?") {
+			fresh.push(entry.slice(2));
+			continue;
+		}
+		// A file in conflict has a mode and a hash for each of the three sides.
+		const path = entry.split(" ").slice(kind === "u" ? 10 : 8).join(" ");
+		if (kind === "u") conflicts.add(path);
+		if (kind === "u" || entry[3] !== ".") touched.add(path);
 	}
 	return { count: entries.length, fresh, conflicts, touched };
 }
