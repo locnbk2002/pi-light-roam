@@ -84,7 +84,7 @@ test("a message, a Stop, another choice and another failure end the waiting", ()
 	assert.equal(stands(wait, 7, { ...facts, returned: { provider: "a", model: "fable" } }), false, "a person went back to the limited one");
 });
 
-const model = { provider: "a", model: "opus" };
+const model = "opus";
 const failed = (id: number, output = false): Seen => ({ id, read: true, answer: { ok: false, output, model } });
 const answered = (id: number): Seen => ({ id, read: true, answer: { ok: true, output: true, model } });
 const input = (id: number): Seen => ({ id, read: true });
@@ -98,9 +98,8 @@ test("output counts for the failed request only, over all its attempts", () => {
 });
 
 test("the limit is that of the model that was asked last", () => {
-	const fable = { provider: "a", model: "fable" };
-	const other: Seen = { id: 3, read: true, answer: { ok: false, output: false, model: fable } };
-	assert.deepEqual(attemptsIn([shown(5), failed(4), other, input(2)], 2).model, model);
+	const other: Seen = { id: 3, read: true, answer: { ok: false, output: false, model: "fable" } };
+	assert.equal(attemptsIn([shown(5), failed(4), other, input(2)], 2).model, model);
 	assert.equal(attemptsIn([input(4), answered(3)], 2).model, undefined, "a summary failed, not an answer");
 });
 
