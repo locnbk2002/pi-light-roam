@@ -204,6 +204,31 @@ describe("on a desktop", () => {
 		await waitFor(() => assert.ok(rows().some((row) => /Commit 765Ada/.test(row.textContent ?? ""))));
 	});
 
+	it("goes to a commit once, not again when its branch went and came back", async () => {
+		const { page } = await opened(() => longSession(900));
+		await page.screen.findByText("Commit 900");
+		await gitIn("long", "branch", "old", "HEAD~100");
+		await page.user.click(page.screen.getByRole("button", { name: "All branches" }));
+		await page.user.click(await page.screen.findByRole("checkbox", { name: "old" }));
+		await page.screen.findByText("Commit 800");
+		await page.user.click(page.screen.getByRole("button", { name: "Find a commit" }));
+		await page.user.type(await page.screen.findByRole("textbox", { name: "Find a commit" }), "commit 650");
+		await page.user.keyboard("{Enter}");
+		await page.user.click(await page.screen.findByRole("button", { name: /Commit 650/ }));
+		await waitFor(() => assert.ok(rows().some((row) => /Commit 650Ada/.test(row.textContent ?? ""))));
+		page.screen.getByRole("listbox").scrollTop = 0;
+		await waitFor(() => assert.match(texts()[0] ?? "", /Commit 800Ada/));
+		await gitIn("long", "branch", "-D", "old");
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await page.screen.findByText("No commits yet.");
+		await gitIn("long", "branch", "old", "HEAD~100");
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() => assert.ok(rows().length > 0));
+		await page.loaded();
+		assert.equal(page.screen.getByRole("listbox").scrollTop, 0);
+		assert.match(texts()[0] ?? "", /Commit 800Ada/);
+	});
+
 	it("shows a new commit by itself, the rows being read staying in place (slow)", async () => {
 		// It looks every five seconds.
 		const { page } = await opened(() => longSession(300));
