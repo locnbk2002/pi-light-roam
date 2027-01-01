@@ -10,6 +10,7 @@
 | [`plugins/git-graph`](plugins/git-graph/README.md) | `locbt.git-graph`: the history of a session's repository as a graph beside the chat |
 | [`plugins/effort-judge`](plugins/effort-judge/README.md) | `locbt.effort-judge`: a small model sets the thinking level of each subagent |
 | [`plugins/session-title`](plugins/session-title/README.md) | `locbt.session-title`: a small model names sessions and keeps their titles current |
+| [`plugins/pull-requests`](plugins/pull-requests/README.md) | `locbt.pull-requests`: GitHub pull requests and GitLab merge requests beside the chat, an inbox of them, and a watch that wakes the agent |
 | `scripts/test-pi.sh` | A throwaway Pi on `127.0.0.1:8810`, separate from your own Pi |
 | `scripts/link-skills.mjs` | Links the pi-light kit's skills into Pi Roam |
 | `scripts/mac-install.sh` | Installs the kit on the Mac mini, for root alone. Guide: [docs/mac-install.md](docs/mac-install.md) |

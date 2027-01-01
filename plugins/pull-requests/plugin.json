@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.pull-requests",
+  "version": "0.0.0",
+  "title": "Pull requests",
+  "description": "The GitHub pull request or GitLab merge request of a session's branch: checks, comments, review and merge, an inbox over all your hosts, and a watch that wakes the agent. Through the gh and glab sign-ins of the machine.",
+  "icon": "call_split",
+  "requires": ["pi.environments", "pi.files", "pi.harness", "pi.sessions", "pi.sign-in", "pi.transcript"]
+}
