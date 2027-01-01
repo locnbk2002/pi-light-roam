@@ -14,6 +14,7 @@ import {
 	emptySession,
 	folderOf,
 	gitIn,
+	keepMoving,
 	longSession,
 	moveHistory,
 	severalSession,
@@ -274,6 +275,53 @@ describe("on a desktop", () => {
 		assert.equal(page.screen.queryByText("Reading older commits up to that one…"), null);
 		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
 		await page.screen.findByText("Commit 100");
+	});
+
+	it("stops at once when asked while the history moved on the way", async () => {
+		const { page } = await opened(() => longSession(3500));
+		await page.screen.findByText("Commit 3500");
+		await gitIn("long", "checkout", "--quiet", "--detach", "HEAD~3400");
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() => assert.match(document.querySelector("header")?.textContent ?? "", /detached HEAD/));
+		await page.loaded();
+		const first = page.calls.hold(GitGraph, "log");
+		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await first.made;
+		await gitIn("long", "tag", "moved");
+		// The rows from the top again: the first of several pages.
+		const again = page.calls.hold(GitGraph, "log");
+		first.release();
+		await again.made;
+		const asked = () => page.calls.log.filter(({ method }) => method === "log").length;
+		const before = asked();
+		await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+		again.release();
+		await page.loaded();
+		assert.equal(asked(), before, "no page after the one under way");
+		assert.equal(document.querySelector("[role=alert]"), null, "stopping is no failure");
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() => assert.ok(asked() > before, "what moved is read when asked next"));
+		await page.screen.findByText("Commit 3500");
+	});
+
+	it("gives up on the way to a commit when the history never stands still (slow)", async () => {
+		const { page } = await opened(() => longSession(3500));
+		await page.screen.findByText("Commit 3500");
+		await gitIn("long", "checkout", "--quiet", "--detach", "HEAD~3400");
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() => assert.match(document.querySelector("header")?.textContent ?? "", /detached HEAD/));
+		await page.loaded();
+		const asked = () => page.calls.log.filter(({ method }) => method === "log").length;
+		const before = asked();
+		await keepMoving("long", true);
+		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await page.screen.findByText(/^That commit is further down\./, undefined, { timeout: 20_000 });
+		assert.ok(asked() - before <= 25, `${asked() - before} pages`);
+		await keepMoving("long", false);
+		await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+		await page.loaded();
+		await page.user.click(page.screen.getByRole("button", { name: "Go to HEAD" }));
+		await waitFor(() => assert.ok(page.screen.queryAllByText("Another one").length > 0), { timeout: 20_000 });
 	});
 
 	it("reads only so far for a commit far down, and on from there when asked again (slow)", async () => {

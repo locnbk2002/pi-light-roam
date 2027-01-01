@@ -32,6 +32,12 @@ const SHARE = 10;
 /** The most rows read to reach one commit; asked again, the search goes on from there. */
 const REACH_MAX = 20_000;
 
+/** How often rows are read again from the top because the branches moved meanwhile, before what is there has to do. */
+const MOVES_MAX = 3;
+
+/** The way to one commit: the person may stop it, and `left` counts down the rows it may still read. */
+type Way = { readonly signal: AbortSignal; left: number };
+
 /** The rows of one state of the branches. `next`: where older ones start, if there are any. */
 export type Listing = {
 	readonly state: State;
@@ -178,14 +184,19 @@ class Reader {
 	/** Page by page, each in its turn, so that other questions need not wait for all of them. */
 	async until(hash: string, signal: AbortSignal): Promise<Reached> {
 		await this.#last;
-		const start = this.#listing?.rows.length ?? 0;
+		const way: Way = { signal, left: REACH_MAX };
 		for (;;) {
 			const listing = this.#listing;
 			if (signal.aborted || listing === undefined) return "stopped";
 			if (listing.rows.some((row) => row.hash === hash)) return "there";
 			if (listing.next === undefined) return "missing";
-			if (listing.rows.length - start >= REACH_MAX) return "far";
-			if (!(await this.#turn(() => this.#more(PAGE_MAX)))) return "stopped";
+			if (way.left <= 0) return "far";
+			const more = () =>
+				this.#more(PAGE_MAX, way).catch((failure: unknown) => {
+					// To stop is no failure.
+					if (!signal.aborted) throw failure;
+				});
+			if (!(await this.#turn(more))) return "stopped";
 		}
 	}
 
@@ -213,34 +224,41 @@ class Reader {
 		return told;
 	}
 
-	#state(): Promise<State> {
-		return this.#repo.graph.status(this.#repo.at, this.#context);
+	#during(way: Way | undefined): Context {
+		return way === undefined ? this.#context : withAbortSignal(way.signal, this.#context);
 	}
 
-	#page(state: State, skip: number, limit: number) {
-		const ask = { ...this.#repo.at, ...this.#branches, mark: state.mark, skip, limit };
-		return this.#repo.graph.log(ask, this.#context);
+	#state(way?: Way): Promise<State> {
+		return this.#repo.graph.status(this.#repo.at, this.#during(way));
 	}
 
-	/** Reads at least `count` rows from the top. */
-	async #read(count: number): Promise<void> {
-		for (;;) {
-			const state = await this.#state();
-			let read: Listing | "moved" = { state, rows: [], next: 0, head: false };
-			while (read !== "moved" && read.next !== undefined && read.rows.length < Math.max(1, count))
-				read = await this.#after(read, Math.min(PAGE_MAX, Math.max(STEP, count - read.rows.length)));
+	/** Reads at least `count` rows from the top; on the `way` to a commit no more than that may read. */
+	async #read(count: number, way?: Way): Promise<void> {
+		let last: Listing | undefined;
+		for (let moves = 0; moves < MOVES_MAX; moves++) {
+			let read: Listing = { state: await this.#state(way), rows: [], next: 0, head: false };
+			while (read.next !== undefined && read.rows.length < Math.max(1, count)) {
+				if (way !== undefined && way.left <= 0) return;
+				const limit = Math.min(PAGE_MAX, Math.max(STEP, count - read.rows.length));
+				const page = await this.#after(read, limit, way);
+				if (page === "moved") break;
+				read = page;
+				last = read;
+			}
+			if (read.next === undefined || read.rows.length >= Math.max(1, count)) return this.#show(read);
 			// The branches moved while it read: from the top again.
-			if (read !== "moved") return this.#show(read);
 		}
+		// They never stand still. Fewer rows of one state are better than none, but not than those shown.
+		if (last !== undefined && this.#listing === undefined) this.#show(last);
 	}
 
-	async #more(limit: number): Promise<void> {
+	async #more(limit: number, way?: Way): Promise<void> {
 		const known = this.#listing;
 		if (known?.next === undefined) return;
 		this.#told.loading(true);
 		try {
-			const read = await this.#after(known, limit);
-			if (read === "moved") await this.#read(known.rows.length + limit);
+			const read = await this.#after(known, limit, way);
+			if (read === "moved") await this.#read(known.rows.length + limit, way);
 			else this.#show(read);
 		} finally {
 			this.#told.loading(false);
@@ -248,8 +266,11 @@ class Reader {
 	}
 
 	/** `listing` with up to `limit` more commits. */
-	async #after(listing: Listing, limit: number): Promise<Listing | "moved"> {
-		const page = await this.#page(listing.state, listing.next!, limit);
+	async #after(listing: Listing, limit: number, way?: Way): Promise<Listing | "moved"> {
+		const ask = { ...this.#repo.at, ...this.#branches, mark: listing.state.mark, skip: listing.next!, limit };
+		// Counted as asked for: an answer without rows costs as much.
+		if (way !== undefined) way.left -= limit;
+		const page = await this.#repo.graph.log(ask, this.#during(way));
 		if (page.kind === "moved") return "moved";
 		return { state: listing.state, rows: [...listing.rows, ...page.rows], next: page.next, head: page.head };
 	}

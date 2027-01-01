@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { caseServer } from "@earendil-works/pi-roam/v1/testing";
 import { inFolder, longHistory, repository } from "./repos.ts";
+import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import { sessionIn } from "./world.ts";
 
 const at = (name: string) => join(caseServer().home, name);
@@ -75,6 +76,19 @@ export async function wideSession(count: number) {
 /** Writes `text` into the file `path` of the repository `name`. */
 export async function writeIn(name: string, path: string, text: string): Promise<void> {
 	inFolder(at(name)).write({ [path]: text });
+}
+
+const { exec } = NodeExecutionEnv.prototype;
+
+/** From now on the repository `name` gets a commit before each time the server reads its branches, or no longer. */
+export async function keepMoving(name: string, on: boolean): Promise<void> {
+	const repo = inFolder(at(name));
+	NodeExecutionEnv.prototype.exec = !on
+		? exec
+		: function (this: NodeExecutionEnv, command, options, context) {
+				if (command.includes("for-each-ref")) repo.git("commit", "--quiet", "--allow-empty", "-m", "Another one");
+				return exec.call(this, command, options, context);
+			};
 }
 
 /** Runs Git in the repository `name`. */
