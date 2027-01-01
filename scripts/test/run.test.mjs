@@ -24,9 +24,19 @@ const FILES = {
 		writeFileSync("child", String(child.pid));
 		it("passes", () => {});
 		child.unref();`,
+	"crashes beside a silent process": `
+		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+		writeFileSync("child", String(child.pid));
+		it("crashes", () => process.kill(process.pid, "SIGKILL"));`,
+	"passes beside a silent process": `
+		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+		writeFileSync("child", String(child.pid));
+		child.unref();
+		it("passes", () => {});`,
 };
 /** Those that end by themselves. */
-const END = ["passes", "fails", "crashes"];
+const END = ["passes", "fails", "crashes", "crashes beside a silent process", "passes beside a silent process"];
+const PASS = ["passes", "passes beside a silent process"];
 const HEAD = `import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { it } from "node:test";
@@ -43,7 +53,7 @@ const runs = (pid) => {
 };
 
 for (const [name, code] of Object.entries(FILES)) {
-	it(`ends with ${name === "passes" ? 0 : 1} for a file that ${name}, and leaves no process`, () => {
+	it(`ends with ${PASS.includes(name) ? 0 : 1} for a file that ${name}, and leaves no process`, async () => {
 		const folder = mkdtempSync(join(tmpdir(), "run-"));
 		try {
 			mkdirSync(join(folder, "scripts/test"), { recursive: true });
@@ -51,10 +61,13 @@ for (const [name, code] of Object.entries(FILES)) {
 			// With an empty environment: else Node's runner takes itself for a part of this test.
 			const options = { cwd: folder, env: {}, encoding: "utf8", timeout: 60_000 };
 			const { status, stdout, stderr } = spawnSync(process.execPath, [RUN, "--hangs=3000"], options);
-			assert.equal(status, name === "passes" ? 0 : 1, `${stdout}\n${stderr}`);
+			assert.equal(status, PASS.includes(name) ? 0 : 1, `${stdout}\n${stderr}`);
 			assert.equal(/No test ended for/.test(stderr), !END.includes(name), stderr);
 			for (const pid of ["file", "child"].map((one) => join(folder, one)).filter((one) => existsSync(one))) {
-				assert.equal(runs(Number(readFileSync(pid, "utf8"))), false, "a process is left");
+				const id = Number(readFileSync(pid, "utf8"));
+				// A killed process is gone only a moment later.
+				for (let tries = 0; runs(id) && tries < 50; tries++) await new Promise((done) => setTimeout(done, 100));
+				assert.equal(runs(id), false, "a process is left");
 			}
 		} finally {
 			rmSync(folder, { recursive: true, force: true });
