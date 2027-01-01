@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Choice } from "../choose.ts";
-import { type Armed, awayWith, type Facts, homeStep, mayContinue, nextStep, NOTHING, type State, type Step } from "../recovery.ts";
+import { type Armed, awayWith, type Facts, homeStep, nextStep, NOTHING, type State, type Step, waitOf } from "../recovery.ts";
 
 const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
@@ -14,10 +14,10 @@ const fable: Choice = { provider: "a", model: "fable", thinking: "high" };
 
 type World = { state: State; facts: { -readonly [K in keyof Facts]: Facts[K] }; continued: number; now?: number };
 
-const armed: Armed = { task: 7, from: opus, limit: true, output: false, reset: null, stops: 0, at: NOW };
+const armed: Armed = { task: 7, from: opus, limit: true, output: false, unsure: false, reset: null, stops: 0, at: NOW };
 const failed = (change: Partial<Armed> = {}): World => ({
 	state: { ...NOTHING, armed: { ...armed, ...change } },
-	facts: { running: false, failure: 7, stops: 0, choice: opus, agent: opus },
+	facts: { running: false, failure: 7, limited: true, stops: 0, choice: opus, agent: opus },
 	continued: 0,
 });
 
@@ -26,7 +26,7 @@ function take(world: World, step: Step): void {
 	const { state, facts } = world;
 	if (step === "decide") {
 		const { task, from, reset, stops, at } = state.armed!;
-		const offered = !mayContinue(state.armed!, NOW);
+		const offered = waitOf(state.armed!, NOW) !== undefined;
 		state.plan = { task, from, to: sol, names: { from: "Opus", to: "Sol" }, reset, stops, at, offered };
 		state.armed = null;
 		if (!offered) state.away = awayWith(state.away, from, sol);
@@ -87,7 +87,7 @@ test("a later choice, a Stop and a new message win between any two steps", () =>
 });
 
 test("after output, or long after, the work waits for a person", () => {
-	for (const change of [{ output: true }, { at: NOW - 16 * MINUTE }]) {
+	for (const change of [{ output: true }, { unsure: true }, { at: NOW - 16 * MINUTE }]) {
 		const world = failed(change);
 		assert.deepEqual(run(world), ["decide"]);
 		assert.equal(world.facts.choice, opus);
@@ -109,6 +109,9 @@ test("a change left half done for long waits for a person too", () => {
 
 test("a limit that was followed by another failure changes nothing", () => {
 	assert.deepEqual(run(failed({ limit: false })), []);
+	const world = failed();
+	world.facts.limited = false;
+	assert.deepEqual(run(world), [], "the run ended for another reason after the limit");
 });
 
 test("home stays the person's choice over several limits", () => {
@@ -122,7 +125,7 @@ test("the way home opens after the reset and never in a turn", () => {
 	const until = NOW + MINUTE;
 	const limits = [{ provider: "a", model: "opus", until, exact: true }];
 	const state: State = { armed: null, plan: null, away: { home: opus, model: sol }, limits };
-	const facts: Facts = { running: false, failure: undefined, stops: 0, choice: sol, agent: sol };
+	const facts: Facts = { running: false, failure: undefined, limited: false, stops: 0, choice: sol, agent: sol };
 	assert.deepEqual(homeStep(state, facts, NOW), { until });
 	assert.equal(homeStep(state, facts, until), "look");
 	assert.equal(homeStep(state, { ...facts, running: true }, until), "none");

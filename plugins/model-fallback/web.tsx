@@ -40,7 +40,7 @@ function useWords(note: Note): string {
 	}
 	words.push(note.reset === null ? t("resetUnknown") : t("reset", at(note.reset)));
 	if (note.kind === "switched") words.push(t(note.continued ? "continued" : "changed", note.to));
-	else words.push(t(note.output ? "begun" : "late"));
+	else words.push(t(note.why));
 	return words.join(" ");
 }
 

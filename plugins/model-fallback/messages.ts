@@ -10,6 +10,7 @@ export const messages = modelFallbackPlugin.messages({
 		continued: (model: string) => `The work goes on with ${model}.`,
 		changed: (model: string) => `This session now runs on ${model}.`,
 		begun: "The answer had already begun, so it is not asked for again by itself.",
+		unsure: "It came while the conversation was being summarized, so the work does not go on by itself.",
 		late: "That was a while ago, so the work does not go on by itself.",
 		proceed: (model: string) => `Continue with ${model}`,
 		over: "The conversation has gone on since. Nothing was changed.",

@@ -17,17 +17,18 @@ It has no models of its own: without a model list there is nothing to change to,
    are in the conversation, and only the failed request is made again.
 
 **When the failed answer had already begun**, with text or a tool call, nothing continues by itself. The chat shows a button
-to continue with the next model. It also shows the button when the failure is older than 15 minutes, for example because the
+to continue with the next model. It also shows the button when the limit hit the summary of
+a long conversation instead of an answer, or when the failure is older than 15 minutes, for example because the
 computer was off in between.
 
 Each model is tried once per limit. When none is left, the chat says so with the earliest reset that is known. When nobody
 says when a limit ends, the model is left alone for 10 minutes.
 
 A model you choose, a message you send and Stop always win, also while the change is under way. One gap is left: if you
-choose a model in the very moment in which the plugin sets its own, the plugin's can win, because Pi Roam has no change of
+choose a model while the plugin is setting its own, usually a few milliseconds, the plugin's can win, because Pi Roam has no change of
 the model that checks what it replaces.
 
-A message that was already waiting behind the failed run is not lost: it is read after the continued work.
+A message that was already waiting behind the failed run is not lost: the next model reads it at once, with the rest.
 
 ## The way back
 
