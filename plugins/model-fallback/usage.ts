@@ -22,7 +22,7 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { ProviderId } from "@earendil-works/pi-roam/v1/providers";
-import { chord } from "@earendil-works/pi-roam/v1/worker";
+import type { Host } from "./access.ts";
 import type { Usage } from "./choose.ts";
 
 const SessionUsage = plugin("locbt.usage").remote("session-usage", {
@@ -59,8 +59,13 @@ const SessionUsage = plugin("locbt.usage").remote("session-usage", {
 const WAIT_MS = 3000;
 
 /** The accounts whose numbers are current; `again`: read anew first. */
-export async function currentUsage(session: SessionId, again: boolean, ctx: Ctx<PiRoamPrincipal>): Promise<readonly Usage[]> {
-	return chord(
+export async function currentUsage(
+	session: SessionId,
+	again: boolean,
+	host: Host,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<readonly Usage[]> {
+	return host.root(
 		async (limited) => {
 			const usage = await limited.get(SessionUsage, { session });
 			await until(usage.complete, (complete) => complete, limited);

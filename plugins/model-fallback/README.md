@@ -27,6 +27,8 @@ A model you choose, a message you send and Stop always win, also while the chang
 choose a model in the very moment in which the plugin sets its own, the plugin's can win, because Pi Roam has no change of
 the model that checks what it replaces.
 
+A message that was already waiting behind the failed run is not lost: it is read after the continued work.
+
 ## The way back
 
 Before a message starts a new turn, the session returns to the model you had chosen, once its limit is over and its usage is
@@ -42,13 +44,15 @@ nothing. A limit that a provider reports always counts.
 
 ## Subagents
 
-A subagent is not restarted. Its main agent is told that it stopped, when the limit resets and which model to use next, and
-decides itself.
+A subagent is not restarted. Beside Pi Roam's own report of the failure, the main agent is told when the limit resets and
+which model to use next, and decides itself.
 
 ## After a restart
 
 What is to be done is stored before the failure is, and each step is looked up again from there. The continuation and the
-end of the stored plan are one commit, so the work continues once or not at all.
+end of the stored plan are one commit, so the work continues once or not at all. What is left
+after 15 minutes waits for the button. One case is lost: a limit during the compaction before a request, when the worker
+ends in the same moment.
 
 ## Files
 

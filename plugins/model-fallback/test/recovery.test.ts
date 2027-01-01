@@ -12,9 +12,9 @@ const opus: Choice = { provider: "a", model: "opus", thinking: "high" };
 const sol: Choice = { provider: "b", model: "sol", thinking: "high" };
 const fable: Choice = { provider: "a", model: "fable", thinking: "high" };
 
-type World = { state: State; facts: { -readonly [K in keyof Facts]: Facts[K] }; continued: number };
+type World = { state: State; facts: { -readonly [K in keyof Facts]: Facts[K] }; continued: number; now?: number };
 
-const armed: Armed = { task: 7, from: opus, output: false, reset: null, stops: 0, at: NOW };
+const armed: Armed = { task: 7, from: opus, limit: true, output: false, reset: null, stops: 0, at: NOW };
 const failed = (change: Partial<Armed> = {}): World => ({
 	state: { ...NOTHING, armed: { ...armed, ...change } },
 	facts: { running: false, failure: 7, stops: 0, choice: opus, agent: opus },
@@ -25,14 +25,15 @@ const failed = (change: Partial<Armed> = {}): World => ({
 function take(world: World, step: Step): void {
 	const { state, facts } = world;
 	if (step === "decide") {
-		const { task, from, reset, stops } = state.armed!;
+		const { task, from, reset, stops, at } = state.armed!;
 		const offered = !mayContinue(state.armed!, NOW);
-		state.plan = { task, from, to: sol, names: { from: "Opus", to: "Sol" }, reset, stops, offered };
+		state.plan = { task, from, to: sol, names: { from: "Opus", to: "Sol" }, reset, stops, at, offered };
 		state.armed = null;
 		if (!offered) state.away = awayWith(state.away, from, sol);
 	} else if (step === "model") facts.choice = state.plan!.to;
 	else if (step === "apply") facts.agent = facts.choice;
 	else if (step === "over") Object.assign(state, { armed: null, plan: null });
+	else if (step === "late") state.plan!.offered = true;
 	else if (step === "continue") {
 		state.plan = null;
 		world.continued++;
@@ -45,7 +46,7 @@ function run(world: World, meanwhile?: { readonly before: number; readonly happe
 	const steps: Step[] = [];
 	for (let count = 0; count < 10; count++) {
 		if (count === meanwhile?.before) meanwhile.happens(world);
-		const step = nextStep(structuredClone(world.state), world.facts);
+		const step = nextStep(structuredClone(world.state), world.facts, world.now ?? NOW);
 		if (step === "none") return steps;
 		steps.push(step);
 		take(world, step);
@@ -91,10 +92,23 @@ test("after output, or long after, the work waits for a person", () => {
 		assert.deepEqual(run(world), ["decide"]);
 		assert.equal(world.facts.choice, opus);
 		// The press.
-		world.state.plan!.offered = false;
+		Object.assign(world.state.plan!, { offered: false, at: NOW });
 		assert.deepEqual(run(world), ["model", "apply", "continue"]);
 		assert.equal(world.continued, 1);
 	}
+});
+
+test("a change left half done for long waits for a person too", () => {
+	for (const before of [1, 2, 3]) {
+		const world = failed();
+		run(world, { before, happens: (left) => (left.now = NOW + 16 * MINUTE) });
+		assert.equal(world.continued, 0);
+		assert.equal(world.state.plan?.offered, true);
+	}
+});
+
+test("a limit that was followed by another failure changes nothing", () => {
+	assert.deepEqual(run(failed({ limit: false })), []);
 });
 
 test("home stays the person's choice over several limits", () => {
