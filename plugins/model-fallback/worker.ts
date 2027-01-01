@@ -331,15 +331,14 @@ class Fallback {
 			const author = failure.first === null ? undefined : inputAuthor(asked?.items[0]);
 			const sender = author?.kind !== "conversation" ? undefined : author.main ? main : conversationId(author.conversation);
 			const text = reportOf(name, fromName, resetsAt, picked, sender === main);
-			// An archived one is done: a message would start it again.
-			const gone = sender !== undefined && known?.conversations.get(conversationKey(sender))?.archived === true;
-			const parent = sender === undefined || gone ? undefined : await open.durable.conversation(sender, ctx);
+			const parent = sender === undefined ? undefined : await open.durable.conversation(sender, ctx);
 			await open.durable.commit(async (tx) => {
 				const state = await tx.doc(StateDoc, id);
 				if (state.armed?.task !== task) return;
 				const plugin = { kind: "plugin", plugin: modelFallbackPlugin.name, name: "Model fallback" } as const;
 				const requestId = `${modelFallbackPlugin.name}:${id}:${task}`;
-				await parent?.admit(tx, { ...inputDraft(plugin, text, []), whenBusy: "steer", requestId });
+				// An archived one is done, maybe only just: a message would start it again.
+				if (parent !== undefined && !this.#isArchived(parent.id)) await parent.admit(tx, { ...inputDraft(plugin, text, []), whenBusy: "steer", requestId });
 				state.armed = null;
 				if (!unsure) state.limits = used;
 			}, ctx);
@@ -497,6 +496,11 @@ class Fallback {
 		if (!settings?.known) return undefined;
 		const key = conversationKey(id);
 		return settings.conversations.get(key)?.model ?? (key === settings.main ? settings.model : undefined) ?? undefined;
+	}
+
+	#isArchived(id: ConversationId): boolean {
+		const settings = this.#settings.value;
+		return settings?.known === true && settings.conversations.get(conversationKey(id))?.archived === true;
 	}
 
 	/** The session's conversations, with its subagents or without. */
