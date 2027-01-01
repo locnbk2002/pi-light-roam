@@ -366,6 +366,7 @@ export const gitlab: Adapter = {
 
 	create: async (api, { source, branch, repo, base, title, body, draft }) => {
 		const target = source === repo ? undefined : count(record(await api.rest("GET", project(repo))).id);
+		await api.same();
 		const made = await api.rest("POST", `${project(source)}/merge_requests`, {
 			source_branch: branch,
 			target_branch: base,
@@ -405,9 +406,9 @@ export const gitlab: Adapter = {
 		const said = body.trim() !== "";
 		const position = (comment: LineComment) => ({ body: comment.body, position: positionOf(version!, comment) });
 		const writes = [
-			...comments.map((comment) => ({ path: "discussions", text: position(comment) as Json, comments: 1, body: false })),
-			...(said ? [{ path: "notes", text: { body }, comments: 0, body: true }] : []),
-			...(verdict === "approve" ? [{ path: "approve", text: { sha: head }, comments: 0, body: false }] : []),
+			...comments.map((comment) => ({ path: "discussions", text: position(comment) as Json, comments: 1, body: false, verdict: false })),
+			...(said ? [{ path: "notes", text: { body }, comments: 0, body: true, verdict: false }] : []),
+			...(verdict === "approve" ? [{ path: "approve", text: { sha: head }, comments: 0, body: false, verdict: true }] : []),
 		];
 		const sent = { comments: 0, body: false };
 		for (const { path, text, ...one } of writes) {
@@ -419,9 +420,9 @@ export const gitlab: Adapter = {
 				await api.rest("POST", `${at}/${path}`, text);
 			} catch (failure) {
 				// Looking for it now would prove nothing: GitLab may still be writing it.
-				const doubt = out && leavesOpen(failure) ? one : { comments: 0, body: false };
-				if (sent.comments + doubt.comments === 0 && !sent.body && !doubt.body) throw failure;
-				return { ...sent, doubt, failure };
+				const doubt = out && leavesOpen(failure) ? one : undefined;
+				if (doubt === undefined && sent.comments === 0 && !sent.body) throw failure;
+				return { ...sent, ...(doubt === undefined ? {} : { doubt }), failure };
 			}
 			sent.comments += one.comments;
 			sent.body ||= one.body;

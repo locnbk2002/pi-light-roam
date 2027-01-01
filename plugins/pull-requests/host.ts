@@ -45,14 +45,14 @@ export type NewRequest = {
 export type Work = { readonly mine: Summary[]; readonly review: Summary[]; readonly cut: boolean };
 
 /**
- * What was sent of a review; `failure` stopped it on the way. `doubt`: so many of the next comments, and the text, may be
- * there or not, because the host gave no answer.
+ * What was sent of a review; `failure` stopped it on the way. `doubt`: so many of the next comments, the text and the
+ * verdict may be there or not, because the host gave no answer.
  */
 export type Sent = {
 	readonly comments: number;
 	readonly body: boolean;
 	readonly failure?: unknown;
-	readonly doubt?: { readonly comments: number; readonly body: boolean };
+	readonly doubt?: { readonly comments: number; readonly body: boolean; readonly verdict: boolean };
 };
 
 /** Whether `error` leaves open what the host did: it gave no answer, or broke while it worked. */

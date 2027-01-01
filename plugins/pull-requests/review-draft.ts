@@ -2,7 +2,7 @@
 // about: while anything is written or typed, newer commits don't move it to other lines.
 
 import { useSyncExternalStore } from "react";
-import type { Files, LineComment } from "./contract.ts";
+import type { Files, LineComment, Verdict } from "./contract.ts";
 
 export type Kept = LineComment & { readonly id: number };
 
@@ -14,11 +14,22 @@ export type Draft = {
 	/** The lines with an open field. */
 	readonly writing: readonly string[];
 	readonly sending: boolean;
-	/** What may have been sent or not: nothing more is, until the person says which. */
-	readonly doubt?: { readonly ids: readonly number[]; readonly body: boolean } | undefined;
+	/** What may have been sent or not: nothing more is, until the person has looked for each. */
+	readonly doubt?: Doubt | undefined;
 	/** How the last sending went, and whether badly. */
 	readonly said?: { readonly text: string; readonly bad: boolean };
 };
+
+export type Doubt = {
+	/** The comments, by their numbers. */
+	readonly ids: readonly number[];
+	readonly body: boolean;
+	readonly verdict: Verdict | undefined;
+};
+
+/** `doubt`, or nothing when there is none left. */
+export const doubtOf = (doubt: Doubt) =>
+	doubt.ids.length > 0 || doubt.body || doubt.verdict !== undefined ? doubt : undefined;
 
 const NONE: Draft = { comments: [], body: "", writing: [], sending: false };
 
@@ -34,7 +45,7 @@ const draftOf = (key: string) => drafts.get(key) ?? NONE;
 /** Changes the draft `key`, which is about `files` unless it is about others already. */
 function change(key: string, files: Files, to: (draft: Draft) => Draft): void {
 	const { files: about = files, ...next } = to(draftOf(key));
-	const empty = next.comments.length === 0 && next.body === "" && next.writing.length === 0 && !next.sending;
+	const empty = next.comments.length === 0 && next.body === "" && next.writing.length === 0 && !next.sending && next.doubt === undefined;
 	drafts.set(key, empty ? next : { ...next, files: about });
 	for (const changed of listeners) changed();
 }

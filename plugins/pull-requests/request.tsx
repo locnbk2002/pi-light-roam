@@ -138,7 +138,7 @@ export function RequestView({
 					) : null}
 					{details.cut ? <Note>{t("cut")}</Note> : null}
 					<Checks ask={ask} busy={action.pending} checks={details.checks} host={ref.host} onLog={setLog} summary={summary} />
-					<Threads act={act} ask={ask} busy={action.pending} summary={summary} threads={details.threads} />
+					<Threads act={act} ask={ask} busy={action.pending} machine={machine} summary={summary} threads={details.threads} />
 					{details.body.trim() === "" ? null : (
 						<details className={styles.section}>
 							<summary>{t("description")}</summary>
@@ -152,7 +152,12 @@ export function RequestView({
 						{details.notes.map((note) => (
 							<CommentView key={note.id} note={note} />
 						))}
-						<Write busy={action.pending} draft={summary.url} label={t("commentNew")} onSend={(body) => act({ kind: "comment", body })}>
+						<Write
+							busy={action.pending}
+							draft={`${machine} ${summary.url}`}
+							label={t("commentNew")}
+							onSend={(body) => act({ kind: "comment", body })}
+						>
 							{t("comment")}
 						</Write>
 					</section>
@@ -362,11 +367,13 @@ function Checks({
 
 function Threads({
 	threads,
+	machine,
 	summary,
 	act,
 	ask,
 	busy,
 }: {
+	readonly machine: MachineId;
 	readonly threads: readonly Thread[];
 	readonly summary: Summary;
 	readonly act: Act;
@@ -409,7 +416,7 @@ function Threads({
 			</div>
 			<Write
 				busy={busy}
-				draft={`${summary.url} ${thread.id}`}
+				draft={`${machine} ${summary.url} ${thread.id}`}
 				label={t("replyTo")}
 				onSend={(body) => act({ kind: "reply", thread: thread.id, body })}
 			>

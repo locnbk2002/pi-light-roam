@@ -150,8 +150,7 @@ export const messages = pullRequestsPlugin.messages({
 		reviewSent: "Your review was sent.",
 		reviewPart: (sent: number, all: number, why: string) =>
 			`Only a part was sent: ${sent} of ${some(all, "comment")}. What is left is still here. ${why}`,
-		reviewDoubt: (comments: number, text: boolean) =>
-			`The host gave no clear answer, so ${[comments > 0 ? `your next ${some(comments, "comment")}` : "", text ? "your text as a whole" : ""].filter(Boolean).join(" and ")} may be there already. Look on the host, then say which.`,
+		reviewDoubt: "The host gave no clear answer, so these may be there already. Look there, then say it for each.",
 		reviewThere: "It is there",
 		reviewNotThere: "It is not there",
 		reviewFull: (max: number) => `A review holds ${max} comments at most. Send these first.`,
