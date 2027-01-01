@@ -18,7 +18,8 @@
       "plugins/web-search",
       "plugins/git-graph",
       "plugins/effort-judge",
-      "plugins/session-title"
+      "plugins/session-title",
+      "plugins/pull-requests"
     ]
   },
   "pi": {
