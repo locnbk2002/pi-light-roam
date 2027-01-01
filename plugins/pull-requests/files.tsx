@@ -12,7 +12,7 @@ import { plain } from "./news.ts";
 import { type Calls, Note } from "./parts.tsx";
 import { type Row, rowsOf } from "./patch.ts";
 import styles from "./pull-requests.module.css";
-import { type Draft, doubtOf, type Kept, nextId, useDraft } from "./review-draft.ts";
+import { type Draft, doubtOf, givenBy, type Kept, nextId, useDraft } from "./review-draft.ts";
 import { Said, visible } from "./said.tsx";
 import { usePolling } from "./use-polling.ts";
 import { Write } from "./write.tsx";
@@ -243,7 +243,7 @@ function Send({
 	const [picked, setPicked] = useState<Verdict>("comment");
 	const { comments, body, sending, said, doubt, given } = draft;
 	const locked = sending || doubt !== undefined;
-	const fresh = (verdict: Verdict) => given?.head !== files.head || given.login !== login || given.verdict !== verdict;
+	const fresh = (verdict: Verdict) => !given.includes(givenBy(login, files.head, verdict));
 	const offered: Verdict[] = [
 		"comment",
 		...(review.offered && fresh("approve") ? (["approve"] as const) : []),
@@ -270,7 +270,7 @@ function Send({
 					// What was sent is not sent again; the rest stays to try once more.
 					comments: rest.comments.filter(({ id }) => !gone.has(id)),
 					body: answer.body && rest.body === body ? "" : rest.body,
-					given: why === undefined && verdict !== "comment" ? { login, head, verdict } : rest.given,
+					given: why === undefined && verdict !== "comment" ? [...rest.given, givenBy(login, head, verdict)] : rest.given,
 					doubt: doubtOf({
 						ids: open,
 						body: answer.doubt?.body === true,
@@ -308,7 +308,7 @@ function Send({
 			body: there && what === "body" ? "" : rest.body,
 			given:
 				there && what === "verdict" && open?.verdict !== undefined
-					? { login: open.login, head: files.head, verdict: open.verdict }
+					? [...rest.given, givenBy(open.login, files.head, open.verdict)]
 					: rest.given,
 			doubt:
 				open &&

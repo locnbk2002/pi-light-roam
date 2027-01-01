@@ -16,8 +16,8 @@ export type Draft = {
 	readonly sending: boolean;
 	/** What may have been sent or not: nothing more is, until the person has looked for each. */
 	readonly doubt?: Doubt | undefined;
-	/** The verdict the host has of an account, and for which commit: not offered again, however old the page's news is. */
-	readonly given?: { readonly login: string; readonly head: string; readonly verdict: Verdict } | undefined;
+	/** The verdicts the host has, as `givenBy` names them: not offered again, however old the page's news is. */
+	readonly given: readonly string[];
 	/** How the last sending went, and whether badly. */
 	readonly said?: { readonly text: string; readonly bad: boolean };
 };
@@ -35,7 +35,10 @@ export type Doubt = {
 export const doubtOf = (doubt: Doubt) =>
 	doubt.ids.length > 0 || doubt.body || doubt.verdict !== undefined ? doubt : undefined;
 
-const NONE: Draft = { comments: [], body: "", writing: [], sending: false };
+/** A verdict of one account on one commit. */
+export const givenBy = (login: string, head: string, verdict: Verdict) => `${login} ${head} ${verdict}`;
+
+const NONE: Draft = { given: [], comments: [], body: "", writing: [], sending: false };
 
 const drafts = new Map<string, Draft>();
 const listeners = new Set<() => void>();
