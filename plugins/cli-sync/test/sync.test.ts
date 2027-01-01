@@ -14,12 +14,12 @@ import { PairStore } from "../store.ts";
 import { type Cli, eventually, type World, world } from "./world.ts";
 
 /** How many cases of a group run at a time: they mostly wait, for the files to settle and for the workers. */
-const AT_ONCE = { concurrency: 4 };
+const AT_ONCE = { concurrency: 2 };
 
-/** A case in a world of its own, whose model answers with `script`. */
-const inWorld = (title: string, script: readonly string[], run: (w: World) => Promise<void>) =>
+/** A case in a world of its own, whose model answers with `script`; beside `all` of Pi Roam's own plugins if asked. */
+const inWorld = (title: string, script: readonly string[], run: (w: World) => Promise<void>, all = false) =>
 	it(title, async () => {
-		const w = await world(script);
+		const w = await world(script, all);
 		let errors: unknown[];
 		try {
 			await run(w);
@@ -90,7 +90,7 @@ describe("a session begun in the CLI", AT_ONCE, () => {
 		resumed.user("Thanks");
 		resumed.answer("You're welcome.");
 		await says(w, session, [...both, "user: Thanks", "assistant: You're welcome."]);
-	});
+	}, true);
 
 	inWorld("crosses a turn only once it is done", ["-"], async (w) => {
 		const cli = w.cli();

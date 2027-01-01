@@ -31,15 +31,20 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
+import { UNUSED_BUILT_INS } from "../../../scripts/test/unused-built-ins.ts";
 import { PairStore } from "../store.ts";
 
 const PLUGIN = fileURLToPath(new URL("../", import.meta.url));
 
 export type World = Awaited<ReturnType<typeof world>>;
 
-/** Starts a server whose sessions run on a model that answers with `script`, one after the other. */
-export async function world(script: readonly string[]) {
-	const t: TestServer = await testServer({ plugins: [PLUGIN, TEST_MODEL_PROVIDER] }, context);
+/**
+ * Starts a server whose sessions run on a model that answers with `script`, one after the other. It has the built-in
+ * plugins that matter here, or `all` of them.
+ */
+export async function world(script: readonly string[], all = false) {
+	const leaveOut = all ? [] : UNUSED_BUILT_INS;
+	const t: TestServer = await testServer({ plugins: [PLUGIN, TEST_MODEL_PROVIDER], leaveOut }, context);
 	const owner: PagePerson = await machineOwner(t, context);
 	const asServer = <T>(run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> => t.host.root(run, context);
 	const asOwner = async <T>(run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> =>

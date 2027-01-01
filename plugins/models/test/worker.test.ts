@@ -1,6 +1,6 @@
 // The model list as agents get it: a real server and real session workers with the plugin beside Pi Roam's built-in
-// ones, two providers from `models.json` served by a local stand-in, and Pi's list from `pi.json`. No sign-in, and no
-// network but the stand-in.
+// ones that matter here, two providers from `models.json` served by a local stand-in, and Pi's list from `pi.json`. No
+// sign-in, and no network but the stand-in.
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,6 +32,7 @@ import {
 	type TestServer,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
+import { UNUSED_BUILT_INS } from "../../../scripts/test/unused-built-ins.ts";
 import { MAX_ROLES, type ModelEntry, type ModelListId, ModelListKind, type ModelListValue } from "../contract.ts";
 import { type StandIn, standIn } from "./stand-in.ts";
 
@@ -60,7 +61,7 @@ beforeEach(async () => {
 	await write("pi.json", {
 		kinds: { [ModelListKind.name]: { value: { models: [CLAUDE, GPT], roles: { counsel: GPT } } } },
 	});
-	server = await testServer({ plugins: [PLUGIN, TEST_PLACES], dataDir }, context);
+	server = await testServer({ plugins: [PLUGIN, TEST_PLACES], leaveOut: UNUSED_BUILT_INS, dataDir }, context);
 	owner = await machineOwner(server, context);
 	home = await asServer(async (ctx) => {
 		const things = await ctx.get(Things, {});

@@ -101,10 +101,10 @@ async function scene(files, text) {
 	assert.ok(error === null && stdout.endsWith("THE END\n"), `ended with ${error?.signal ?? error?.code ?? 0}\n${stdout}\n${stderr}`);
 }
 
-/** How many scenes of a group run at a time: they mostly wait, but each that starts Pi Roam takes a few hundred MB. */
-const AT_ONCE = 4;
+/** How many scenes run at a time. Those with the real Pi Roam take up to a GB each, and a run has to do with 2.5. */
+const AT_ONCE = { script: 4, roam: 2 };
 
-describe("with a made-up kit", { skip, concurrency: AT_ONCE }, () => {
+describe("with a made-up kit", { skip, concurrency: AT_ONCE.script }, () => {
 	let files;
 	before(() => {
 		files = join(folder, "made-up");
@@ -377,7 +377,7 @@ describe("with a made-up kit", { skip, concurrency: AT_ONCE }, () => {
 const kitIsThere = spawnSync("git", ["-C", REAL_KIT, "cat-file", "-e", `${pin("KIT_COMMIT")}^{commit}`]).status === 0;
 const skipReal = skip || (kitIsThere ? false : "no checkout of the kit; name one in PI_LIGHT_KIT");
 
-describe("with the real kit and Pi Roam", { skip: skipReal, concurrency: AT_ONCE }, () => {
+describe("with the real kit and Pi Roam", { skip: skipReal, concurrency: AT_ONCE.roam }, () => {
 	let files;
 	/** The names of this repository's plugins. */
 	let plugins;
