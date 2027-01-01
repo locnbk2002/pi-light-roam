@@ -13,6 +13,7 @@
 | [`plugins/pull-requests`](plugins/pull-requests/README.md) | `locbt.pull-requests`: GitHub pull requests and GitLab merge requests beside the chat, an inbox of them, and a watch that wakes the agent |
 | [`plugins/ask-user`](plugins/ask-user/README.md) | `locbt.ask-user`: agents ask up to four questions at once, and you can always answer in your own words |
 | [`plugins/usage`](plugins/usage/README.md) | `locbt.usage`: how much of the Claude and ChatGPT subscriptions a session may use is used up, beside the chat and for other plugins |
+| [`plugins/model-fallback`](plugins/model-fallback/README.md) | `locbt.model-fallback`: when an account reaches its usage limit, the work goes on with the next model of the model list, and returns after the reset |
 | `scripts/test-pi.sh` | A throwaway Pi on `127.0.0.1:8810`, separate from your own Pi |
 | `scripts/link-skills.mjs` | Links the pi-light kit's skills into Pi Roam |
 | `scripts/mac-install.sh` | Installs the kit on the Mac mini, for root alone. Guide: [docs/mac-install.md](docs/mac-install.md) |

@@ -1,0 +1,10 @@
+/* A line of the plugin in the chat. Elanor's tokens. */
+
+.note {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}

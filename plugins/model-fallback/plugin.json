@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.model-fallback",
+  "version": "0.0.0",
+  "title": "Model fallback",
+  "description": "When a session's model reaches its usage limit, the work goes on with the next model of the model list, and returns to the first one after the reset.",
+  "icon": "call_split",
+  "requires": ["pi.harness", "pi.providers", "pi.sessions", "pi.transcript"]
+}
