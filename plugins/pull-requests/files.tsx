@@ -243,7 +243,7 @@ function Send({
 	const [picked, setPicked] = useState<Verdict>("comment");
 	const { comments, body, sending, said, doubt, given } = draft;
 	const locked = sending || doubt !== undefined;
-	const fresh = (verdict: Verdict) => given?.head !== files.head || given.verdict !== verdict;
+	const fresh = (verdict: Verdict) => given?.head !== files.head || given.login !== login || given.verdict !== verdict;
 	const offered: Verdict[] = [
 		"comment",
 		...(review.offered && fresh("approve") ? (["approve"] as const) : []),
@@ -270,11 +270,12 @@ function Send({
 					// What was sent is not sent again; the rest stays to try once more.
 					comments: rest.comments.filter(({ id }) => !gone.has(id)),
 					body: answer.body && rest.body === body ? "" : rest.body,
-					given: why === undefined && verdict !== "comment" ? { head, verdict } : rest.given,
+					given: why === undefined && verdict !== "comment" ? { login, head, verdict } : rest.given,
 					doubt: doubtOf({
 						ids: open,
 						body: answer.doubt?.body === true,
 						verdict: answer.doubt?.verdict === true ? verdict : undefined,
+						login,
 					}),
 					said: { text: part, bad: why !== undefined },
 				}));
@@ -290,6 +291,7 @@ function Send({
 								ids: comments.map(({ id }) => id),
 								body: body.trim() !== "",
 								verdict: verdict === "comment" ? undefined : verdict,
+								login,
 							})
 						: undefined,
 					said: { text: words, bad: true },
@@ -304,10 +306,14 @@ function Send({
 			...rest,
 			comments: rest.comments.filter(({ id }) => !there || id !== what),
 			body: there && what === "body" ? "" : rest.body,
-			given: there && what === "verdict" && open?.verdict !== undefined ? { head: files.head, verdict: open.verdict } : rest.given,
+			given:
+				there && what === "verdict" && open?.verdict !== undefined
+					? { login: open.login, head: files.head, verdict: open.verdict }
+					: rest.given,
 			doubt:
 				open &&
 				doubtOf({
+					...open,
 					ids: open.ids.filter((id) => id !== what),
 					body: open.body && what !== "body",
 					verdict: what === "verdict" ? undefined : open.verdict,
