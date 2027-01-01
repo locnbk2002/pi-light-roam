@@ -45,10 +45,21 @@ import { foldersNow, PlaceFoldersOf, placeReachNow } from "@earendil-works/pi-ro
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { accountsOn } from "./accounts.ts";
 import { Api, HostError, record, told } from "./api.ts";
-import { type Account, type Found, Inbox, PullRequests, type Ref, type Summary, type Waiting } from "./contract.ts";
+import {
+	type Account,
+	type Found,
+	Inbox,
+	type Places,
+	PullRequests,
+	type Ref,
+	type Review,
+	type Summary,
+	type Waiting,
+} from "./contract.ts";
 import { github } from "./github.ts";
 import { gitlab } from "./gitlab.ts";
 import type { Adapter } from "./host.ts";
+import { LOG_BYTES, plainLog } from "./log.ts";
 import { messages } from "./messages.ts";
 import { startOf } from "./news.ts";
 import { pullRequestsPlugin } from "./plugin.ts";
@@ -96,6 +107,37 @@ export default defineFacet((host, facet) => {
 				act: async ({ machine, ref, login, action }, ctx) => {
 					const desk = await on(machine, ctx);
 					await desk.as({ ...ref, login }, ctx, (adapter, api) => adapter.act(api, ref, action));
+					return null;
+				},
+				places: async ({ at }, ctx) => {
+					const desk = await on(at.machine, ctx);
+					return desk.places(await desk.checkout(at, ctx), ctx);
+				},
+				list: async ({ machine, host, repo, which }, ctx) =>
+					(await on(machine, ctx)).as({ host, repo }, ctx, async (adapter, api) => ({
+						...(await adapter.list(api, repo, which)),
+						login: api.account.login,
+					})),
+				files: async ({ machine, ref }, ctx) =>
+					(await on(machine, ctx)).as({ host: ref.host, repo: ref.repo }, ctx, (adapter, api) => adapter.files(api, ref)),
+				review: async ({ machine, ref, login, review }, ctx) =>
+					(await on(machine, ctx)).review({ ...ref, login }, review, ctx),
+				runs: async ({ machine, host, repo, of }, ctx) =>
+					(await on(machine, ctx)).as({ host, repo }, ctx, async (adapter, api) => ({
+						...(await adapter.runs(api, repo, of)),
+						login: api.account.login,
+					})),
+				jobs: async ({ machine, host, repo, run }, ctx) =>
+					(await on(machine, ctx)).as({ host, repo }, ctx, (adapter, api) => adapter.jobs(api, repo, run)),
+				log: async ({ machine, host, repo, job }, ctx) => {
+					const desk = await on(machine, ctx);
+					const raw = await desk.as({ host, repo }, ctx, (adapter, api) => adapter.log(api, repo, job, LOG_BYTES));
+					const cut = Buffer.byteLength(raw) >= LOG_BYTES;
+					// The first line of an end is half a one.
+					return { text: plainLog(cut ? raw.slice(raw.indexOf("\n") + 1) : raw), cut };
+				},
+				control: async ({ machine, host, repo, login, action }, ctx) => {
+					await (await on(machine, ctx)).as({ host, repo, login }, ctx, (adapter, api) => adapter.control(api, repo, action));
 					return null;
 				},
 				create: async ({ at, host, login, source, branch, ...request }, ctx) => {
@@ -324,6 +366,12 @@ class Desk {
 		return { whole, login: api.account.login, logins };
 	}
 
+	/** Sends a review; `why` says what stopped it after a part was sent. */
+	async review(ref: Ref & On & { readonly login: string }, review: Review, ctx: Ctx) {
+		const { failure, ...sent } = await this.as(ref, ctx, (adapter, api) => adapter.review(api, ref, review));
+		return failure === undefined ? sent : { ...sent, why: wordsOf(told(failure, ref)) };
+	}
+
 	async #apiFor({ host, repo, login: wanted }: On, ctx: Ctx): Promise<{ readonly api: Api; readonly logins: string[] }> {
 		const here = (await this.accounts(ctx)).filter((account) => account.host === host);
 		const [first] = here;
@@ -367,21 +415,38 @@ class Desk {
 		return login;
 	}
 
-	/** What is known of the branch of `checkout` on the hosts of its remotes. */
-	async find(checkout: Checkout | undefined, ctx: Ctx): Promise<Found> {
-		if (checkout === undefined) return { kind: "noRepository" };
-		const { branch, head, subject, follows } = checkout;
-		if (branch === "") return { kind: "detached" };
+	/** The remotes of `checkout`, and those of them on a host that is signed in to. */
+	async #remotes(checkout: Checkout, ctx: Ctx) {
 		const accounts = await this.accounts(ctx);
 		const known = (host: string) => accounts.some((account) => account.host === host);
 		const places = await Promise.all(
 			checkout.remotes.slice(0, REMOTES_MAX).map((place) => resolved(this.#machine, place, known, ctx)),
 		);
 		const own = places.filter(({ host }) => known(host));
-		if (own.length === 0) {
-			signedIn.forget(this.#id);
-			return { kind: "noHost", hosts: [...new Set(places.map(({ host }) => host))] };
-		}
+		// They may have signed in since.
+		if (own.length === 0) signedIn.forget(this.#id);
+		return { accounts, places, own, hosts: [...new Set(places.map(({ host }) => host))] };
+	}
+
+	async places(checkout: Checkout | undefined, ctx: Ctx): Promise<Places> {
+		if (checkout === undefined) return { kind: "noRepository" };
+		const { accounts, own, hosts } = await this.#remotes(checkout, ctx);
+		if (own.length === 0) return { kind: "noHost", hosts };
+		const provider = (host: string) => accounts.find((account) => account.host === host)!.provider;
+		return {
+			kind: "ready",
+			branch: checkout.branch,
+			places: own.map(({ host, repo }) => ({ host, repo, provider: provider(host) })),
+		};
+	}
+
+	/** What is known of the branch of `checkout` on the hosts of its remotes. */
+	async find(checkout: Checkout | undefined, ctx: Ctx): Promise<Found> {
+		if (checkout === undefined) return { kind: "noRepository" };
+		const { branch, head, subject, follows } = checkout;
+		if (branch === "") return { kind: "detached" };
+		const { places, own, hosts } = await this.#remotes(checkout, ctx);
+		if (own.length === 0) return { kind: "noHost", hosts };
 		const problems: { repo: string; why: MessageData }[] = [];
 		const asked = await Promise.all(
 			own.map(async (place) => {

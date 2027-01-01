@@ -1,9 +1,24 @@
 // GitLab, on gitlab.com and on hosts of one's own: merge requests, pipeline jobs, discussions. All through the REST API,
 // whose fields change less between versions than those of GraphQL.
 
-import { type Api, below, count, inTime, type Json, link, list, record, short, string, time } from "./api.ts";
-import type { Check, Details, MergeMethod, Note, Ref, Summary, Thread } from "./contract.ts";
-import type { Adapter } from "./host.ts";
+import { checkValue } from "@earendil-works/pi-roam/v1";
+import { type Api, below, count, HostError, inTime, type Json, link, list, record, short, string, time } from "./api.ts";
+import {
+	type Check,
+	type Details,
+	type File,
+	type Job,
+	type LineComment,
+	type MergeMethod,
+	type Note,
+	type Ref,
+	RepoName,
+	type Run,
+	type Summary,
+	type Thread,
+	type Which,
+} from "./contract.ts";
+import { type Adapter, within } from "./host.ts";
 
 /** The most of one list that GitLab answers at once, and how many such pages are read of one. */
 const PAGE = 100;
@@ -83,7 +98,7 @@ function methodsOf(squash: string): MergeMethod[] {
 	}
 }
 
-function checkOf(job: Json): Check {
+function stateOf(job: Json): Check["state"] {
 	const states: Readonly<Record<string, Check["state"]>> = {
 		success: "passed",
 		failed: job.allow_failure === true ? "skipped" : "failed",
@@ -92,13 +107,103 @@ function checkOf(job: Json): Check {
 		manual: "waiting",
 		scheduled: "waiting",
 	};
+	return states[string(job.status)] ?? "running";
+}
+
+const jobName = (job: Json) => [string(job.stage), string(job.name)].filter(Boolean).join(" / ");
+
+function checkOf(job: Json): Check {
+	const url = link(job.web_url);
+	// The pipeline of a fork's branch may have run in the fork, so the job says itself where it is.
+	const [, repo = "", id = ""] = /^\/(.+)\/-\/jobs\/(\d{1,20})$/.exec(url === "" ? "" : new URL(url).pathname) ?? [];
+	const logged = typeof job.started_at === "string" && id !== "" && checkValue(RepoName, repo) === undefined;
 	return {
 		id: string(job.id),
-		name: [string(job.stage), string(job.name)].filter(Boolean).join(" / "),
-		state: states[string(job.status)] ?? "running",
-		url: link(job.web_url),
+		name: jobName(job),
+		state: stateOf(job),
+		url,
+		...(logged ? { job: { repo, id } } : {}),
 	};
 }
+
+/** What is not done yet, so that it can be stopped. */
+const GOING = ["created", "waiting_for_resource", "preparing", "pending", "running"];
+const AGAIN = ["failed", "canceled"];
+
+function runOf(pipeline: Json): Run {
+	const status = string(pipeline.status);
+	const ref = string(pipeline.ref);
+	return {
+		id: string(pipeline.id),
+		name: [`#${string(pipeline.id)}`, string(pipeline.name)].filter(Boolean).join(" · "),
+		branch: ref.replace(/^refs\/merge-requests\/(\d+)\/.*$/, "!$1"),
+		event: string(pipeline.source).replaceAll("_", " "),
+		state: stateOf(pipeline),
+		at: time(pipeline.created_at),
+		url: link(pipeline.web_url),
+		again: AGAIN.includes(status),
+		stop: GOING.includes(status),
+	};
+}
+
+function jobOf(job: Json): Job {
+	const status = string(job.status);
+	return {
+		id: string(job.id),
+		name: jobName(job),
+		state: stateOf(job),
+		url: link(job.web_url),
+		log: typeof job.started_at === "string",
+		again: AGAIN.includes(status),
+		stop: GOING.includes(status),
+	};
+}
+
+/** The pipelines of the newest merge request of `branch`: GitLab keeps them under a name of their own. */
+async function requestRuns(api: Api, repo: string, branch: string): Promise<readonly Json[]> {
+	const named = `source_branch=${encodeURIComponent(branch)}&order_by=updated_at&per_page=1`;
+	const merge = record(list(await api.maybe(`${project(repo)}/merge_requests?${named}`))[0]);
+	const number = count(merge.iid);
+	if (number === undefined) return [];
+	const rows = list(await api.maybe(`${project(repo)}/merge_requests/${number}/pipelines?per_page=30`)).map(record);
+	// One of a fork is read and run there.
+	return rows.filter((row) => row.project_id === merge.target_project_id);
+}
+
+function fileOf(diff: Json): File {
+	const [path, before] = [string(diff.new_path), string(diff.old_path)];
+	const patch = string(diff.diff);
+	const lines = patch.split("\n");
+	return {
+		path,
+		...(before === "" || before === path ? {} : { from: before }),
+		state: diff.new_file === true ? "added" : diff.deleted_file === true ? "removed" : diff.renamed_file === true ? "renamed" : "modified",
+		added: lines.filter((line) => line.startsWith("+")).length,
+		removed: lines.filter((line) => line.startsWith("-")).length,
+		patch,
+	};
+}
+
+/** Where a line comment belongs in the changes `version`. */
+function positionOf(version: Json, { path, from, old, new: now }: LineComment): Json {
+	return {
+		position_type: "text",
+		base_sha: version.base_commit_sha,
+		start_sha: version.start_commit_sha,
+		head_sha: version.head_commit_sha,
+		new_path: path,
+		old_path: from ?? path,
+		...(old === undefined ? {} : { old_line: old }),
+		...(now === undefined ? {} : { new_line: now }),
+	};
+}
+
+const LISTS: Readonly<Record<Which, string>> = {
+	open: "state=opened",
+	review: "state=opened&reviewer_id=",
+	mine: "state=all&author_id=",
+	merged: "state=merged",
+};
 
 /** What the pipeline of the newest commit ran: its jobs, and the pipelines they started. */
 async function checksOf(api: Api, repo: string, merge: Json) {
@@ -223,6 +328,8 @@ export const gitlab: Adapter = {
 								: "none",
 				approvers,
 				offered: open && head !== "" && given.user_can_approve === true && given.user_has_approved !== true,
+				// Its REST API has no way to.
+				changes: false,
 			},
 			checks,
 			threads,
@@ -265,6 +372,88 @@ export const gitlab: Adapter = {
 			...(target === undefined ? {} : { target_project_id: target }),
 		});
 		return count(record(made).iid) ?? 0;
+	},
+
+	list: async (api, repo, which) => {
+		const mine = which === "review" || which === "mine";
+		const me = mine ? string(record(await api.rest("GET", "user")).id) : "";
+		const asked = `${LISTS[which]}${me}&scope=all&order_by=updated_at&per_page=50`;
+		const rows = list(await api.rest("GET", `${project(repo)}/merge_requests?${asked}`)).map(record);
+		return { requests: rows.map((merge) => summaryOf(api.account.host, repo, merge)), cut: rows.length === 50 };
+	},
+
+	files: async (api, ref) => {
+		const versions = `${request(ref)}/versions`;
+		// The newest one first. Asked by its number, its changes are those of one commit.
+		const newest = count(record(list(await api.rest("GET", `${versions}?per_page=1`))[0]).id);
+		if (newest === undefined) return { head: "", files: [], cut: false };
+		const version = record(await api.rest("GET", `${versions}/${newest}`));
+		const files = within(list(version.diffs).map(record).map(fileOf));
+		return { head: string(version.head_commit_sha), files, cut: version.state === "overflow" };
+	},
+
+	review: async (api, ref, { head, verdict, body, comments }) => {
+		const at = request(ref);
+		if (verdict === "changes") throw new HostError(0, "changes can only be asked for on its own page");
+		// Checked before anything is sent: a review that approves is whole or not at all, as far as can be known.
+		if (verdict === "approve" && record(await api.rest("GET", at)).sha !== head) throw new HostError(409, "new commits");
+		const { rows } = comments.length === 0 ? { rows: [] } : await pages(api, `${at}/versions`);
+		const version = rows.find((row) => row.head_commit_sha === head);
+		if (comments.length > 0 && version === undefined) throw new HostError(409, "the commit is not in it any more");
+		let sent = 0;
+		let said = false;
+		try {
+			for (const comment of comments) {
+				const position = positionOf(version!, comment);
+				await api.rest("POST", `${at}/discussions`, { body: comment.body, position });
+				sent++;
+			}
+			if (body.trim() !== "") await api.rest("POST", `${at}/notes`, { body });
+			said = true;
+			if (verdict === "approve") await api.rest("POST", `${at}/approve`, { sha: head });
+		} catch (failure) {
+			if (sent === 0 && !(said && body.trim() !== "")) throw failure;
+			return { comments: sent, body: said, failure };
+		}
+		return { comments: sent, body: true };
+	},
+
+	runs: async (api, repo, of) => {
+		const branch =
+			of.kind === "branch" ? of.branch : of.kind === "default" ? string(record(await api.rest("GET", project(repo))).default_branch) : "";
+		const only = branch === "" ? "" : `&ref=${encodeURIComponent(branch)}`;
+		const [own, more] = await Promise.all([
+			api.rest("GET", `${project(repo)}/pipelines?order_by=id&per_page=30${only}`),
+			of.kind === "branch" ? requestRuns(api, repo, branch) : [],
+		]);
+		const rows = new Map([...list(own).map(record), ...more].map((row) => [count(row.id) ?? 0, row]));
+		const newest = [...rows].sort(([one], [other]) => other - one).slice(0, 30);
+		// Who may depends on the branch's protection too: GitLab says so when asked.
+		return { runs: newest.map(([, row]) => runOf(row)), may: true };
+	},
+
+	jobs: async (api, repo, run) => {
+		const at = `${project(repo)}/pipelines/${run}`;
+		const [jobs, bridges] = await Promise.all([pages(api, `${at}/jobs`), pages(api, `${at}/bridges`)]);
+		const rows = [...jobs.rows, ...bridges.rows].sort((one, other) => (count(one.id) ?? 0) - (count(other.id) ?? 0));
+		const bridge = new Set(bridges.rows);
+		return {
+			// A pipeline that another one started is no job: it has no log, and is run again there.
+			jobs: rows.map((row) => (bridge.has(row) ? { ...jobOf(row), log: false, again: false, stop: false } : jobOf(row))),
+			cut: jobs.cut || bridges.cut,
+		};
+	},
+
+	log: (api, repo, job, most) => api.tail(`${project(repo)}/jobs/${job}/trace`, most),
+
+	control: async (api, repo, { kind, id }) => {
+		const paths = {
+			retryRun: `pipelines/${id}/retry`,
+			cancelRun: `pipelines/${id}/cancel`,
+			retryJob: `jobs/${id}/retry`,
+			cancelJob: `jobs/${id}/cancel`,
+		};
+		await api.rest("POST", `${project(repo)}/${paths[kind]}`);
 	},
 
 	// `glab` has one account for a host, so there is nothing to choose from.

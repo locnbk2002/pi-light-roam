@@ -1,13 +1,13 @@
 // One pull request whole: where it stands, its checks, threads and comments, and what the person can do about it. What is
 // about a commit (approve, merge) names the one that is shown, so nothing newer is approved or merged unseen.
 
-import { Button, Heading, Text, TextArea } from "@earendil-works/elanor-react";
+import { Button, Heading, Text } from "@earendil-works/elanor-react";
 import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ConfirmPopover, ErrorLine, OpenInNewIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
-import { aboutCheck, aboutThread, useAsk } from "./ask.ts";
+import { aboutCheck, aboutLog, aboutThread, useAsk } from "./ask.ts";
 import type {
 	Action,
 	Check,
@@ -19,12 +19,15 @@ import type {
 	Thread,
 	Watching,
 } from "./contract.ts";
+import { FilesView } from "./files.tsx";
 import { messages } from "./messages.ts";
 import { nameOf } from "./news.ts";
-import { type Calls, Note, Out, stateOf } from "./parts.tsx";
+import { type JobAt, LogView } from "./log-view.tsx";
+import { type Ask, type Calls, CHECKS, Note, Out, stateOf, Tabs } from "./parts.tsx";
 import styles from "./pull-requests.module.css";
 import { Said, visible } from "./said.tsx";
 import { usePolling } from "./use-polling.ts";
+import { Write } from "./write.tsx";
 
 /** How often one is read, in ms. */
 export const REQUEST_MS = 30_000;
@@ -35,8 +38,7 @@ const WAKES_MAX = 20;
 /** Does something to the pull request shown, then reads it again; whether it worked. */
 type Act = (action: Action) => Promise<boolean>;
 
-/** Sends a text to the agent; missing when the person may not. */
-type Ask = ((text: string) => Promise<boolean>) | undefined;
+const VIEWS = ["overview", "files"] as const;
 
 export function RequestView({
 	calls,
@@ -58,6 +60,8 @@ export function RequestView({
 	const action = useAction();
 	const submit = useAsk(session, conversation);
 	const [asked, setAsked] = useState(false);
+	const [view, setView] = useState<(typeof VIEWS)[number]>("overview");
+	const [log, setLog] = useState<JobAt>();
 	const { value, error, refresh } = usePolling("", moment, REQUEST_MS, (ctx) => calls.read({ machine, ref }, ctx));
 	if (value === undefined) return error === undefined ? <Note>{t("loading")}</Note> : <ErrorLine text={error} />;
 	const { details, login, logins, watching } = value;
@@ -77,6 +81,17 @@ export function RequestView({
 			setAsked(done);
 			return done;
 		});
+	if (log !== undefined)
+		return (
+			<LogView
+				ask={ask && ((end) => ask(aboutLog(summary.url, log, end)))}
+				calls={calls}
+				job={log}
+				key={log.id}
+				machine={machine}
+				onBack={() => setLog(undefined)}
+			/>
+		);
 	return (
 		<article className={styles.request} data-pull-request={nameOf(summary)}>
 			<Head summary={summary} />
@@ -108,6 +123,11 @@ export function RequestView({
 					{t("asked")}
 				</Text>
 			) : null}
+			<Tabs names={VIEWS} onPick={setView} picked={view} />
+			{view === "files" ? (
+				<FilesView calls={calls} details={details} login={login} machine={machine} onSent={refresh} />
+			) : (
+				<>
 			<Verdict act={act} busy={action.pending} details={details} key={head} />
 			{summary.state === "open" ? (
 				<Watch
@@ -117,7 +137,7 @@ export function RequestView({
 				/>
 			) : null}
 			{details.cut ? <Note>{t("cut")}</Note> : null}
-			<Checks ask={ask} busy={action.pending} checks={details.checks} summary={summary} />
+			<Checks ask={ask} busy={action.pending} checks={details.checks} host={ref.host} onLog={setLog} summary={summary} />
 			<Threads act={act} ask={ask} busy={action.pending} summary={summary} threads={details.threads} />
 			{details.body.trim() === "" ? null : (
 				<details className={styles.section}>
@@ -136,6 +156,8 @@ export function RequestView({
 					{t("comment")}
 				</Write>
 			</section>
+				</>
+			)}
 		</article>
 	);
 }
@@ -270,22 +292,19 @@ function Watch({
 	);
 }
 
-const CHECKS = {
-	failed: "checkFailed",
-	waiting: "checkWaiting",
-	running: "checkRunning",
-	passed: "checkPassed",
-	skipped: "checkSkipped",
-} as const;
 const ORDER = Object.keys(CHECKS) as Check["state"][];
 
 function Checks({
 	checks,
 	summary,
+	host,
 	ask,
 	busy,
+	onLog,
 }: {
 	readonly checks: readonly Check[];
+	readonly host: string;
+	readonly onLog: (job: JobAt) => void;
 	readonly summary: Summary;
 	readonly ask: Ask;
 	readonly busy: boolean;
@@ -300,6 +319,15 @@ function Checks({
 			<Out url={check.url}>
 				<Said>{check.name}</Said>
 			</Out>
+			{check.job === undefined ? null : (
+				<Button
+					density="compact"
+					hierarchy="tertiary"
+					onClick={() => onLog({ ...check.job!, host, name: check.name, url: check.url, live: check.state === "running" })}
+				>
+					{t("log")}
+				</Button>
+			)}
 			{check.state === "failed" && summary.state === "open" && ask !== undefined ? (
 				<Button
 					density="compact"
@@ -430,56 +458,5 @@ function Body({ text, cut }: { readonly text: string; readonly cut: boolean }) {
 			</p>
 			{cut ? <Note>{t("bodyCut")}</Note> : null}
 		</>
-	);
-}
-
-/** What was typed and not sent, by what it is for: a thread's field goes away when somebody resolves the thread. */
-const drafts = new Map<string, string>();
-
-/** A field that opens at a press, and its button. What was typed stays until it is sent. */
-function Write({
-	draft,
-	label,
-	busy,
-	onSend,
-	children,
-}: {
-	readonly draft: string;
-	readonly label: string;
-	readonly busy: boolean;
-	readonly onSend: (body: string) => Promise<boolean>;
-	readonly children: string;
-}) {
-	const { t } = useMessages(messages);
-	const [open, setOpen] = useState(drafts.has(draft));
-	const [body, setBody] = useState(drafts.get(draft) ?? "");
-	const type = (text: string) => {
-		setBody(text);
-		if (text === "") drafts.delete(draft);
-		else drafts.set(draft, text);
-	};
-	if (!open)
-		return (
-			<Button density="compact" hierarchy="tertiary" onClick={() => setOpen(true)}>
-				{children}
-			</Button>
-		);
-	const send = async () => {
-		if (!(await onSend(body))) return;
-		type("");
-		setOpen(false);
-	};
-	return (
-		<div className={styles.write}>
-			<TextArea aria-label={label} autoFocus disabled={busy} maxLength={30_000} onValueChange={type} rows={3} value={body} />
-			<div className={styles.buttons}>
-				<Button disabled={body.trim() === ""} hierarchy="primary" onClick={() => void send()} pending={busy}>
-					{children}
-				</Button>
-				<Button hierarchy="tertiary" onClick={() => setOpen(false)}>
-					{t("cancel")}
-				</Button>
-			</div>
-		</div>
 	);
 }

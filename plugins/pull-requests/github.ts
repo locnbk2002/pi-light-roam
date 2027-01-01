@@ -1,8 +1,8 @@
 // GitHub, also GitHub Enterprise: pull requests, check runs and statuses, review threads.
 
 import { type Api, below, count, HostError, inTime, type Json, link, list, nodes, record, short, string, time } from "./api.ts";
-import type { Check, Details, MergeMethod, Note, Ref, Summary, Thread } from "./contract.ts";
-import type { Adapter } from "./host.ts";
+import type { Check, Details, File, Job, MergeMethod, Note, Ref, Run, Summary, Thread, Which } from "./contract.ts";
+import { type Adapter, within } from "./host.ts";
 
 const SUMMARY = `number title url state isDraft headRefName baseRefName updatedAt author{login}
 	headRepository{nameWithOwner} repository{nameWithOwner}`;
@@ -44,6 +44,22 @@ const WAITING = `query($mine:String!,$review:String!){
 	mine:search(query:$mine,type:ISSUE,first:50){issueCount nodes{... on PullRequest{${SUMMARY}}}}
 	review:search(query:$review,type:ISSUE,first:50){issueCount nodes{... on PullRequest{${SUMMARY}}}}
 }`;
+
+const LIST = `query($query:String!){
+	search(query:$query,type:ISSUE,first:50){issueCount nodes{... on PullRequest{${SUMMARY}}}}
+}`;
+
+const LISTS: Readonly<Record<Which, string>> = {
+	open: "is:open",
+	review: "is:open review-requested:@me",
+	mine: "author:@me",
+	merged: "is:merged",
+};
+
+/** How many pages of 100 changed files are read. */
+const FILE_PAGES = 5;
+
+const FILES: Readonly<Record<string, File["state"]>> = { added: "added", copied: "added", removed: "removed", renamed: "renamed" };
 
 const RANKS = ["", "READ", "TRIAGE", "WRITE", "MAINTAIN", "ADMIN"];
 /** How much it takes to merge. */
@@ -104,18 +120,75 @@ function noteOf(note: Json): Note {
 	return { id: string(note.id), author, ...short(note.body), at: time(note.createdAt), url: link(note.url) };
 }
 
-function checkOf(check: Json): Check {
+function checkOf(check: Json, repo: string): Check {
 	if (check.__typename === "StatusContext") {
 		const states: Readonly<Record<string, Check["state"]>> = { SUCCESS: "passed", PENDING: "running", EXPECTED: "waiting" };
 		const state = states[string(check.state)] ?? "failed";
 		return { id: string(check.id), name: string(check.context), state, url: link(check.targetUrl) };
 	}
 	const workflow = string(below(check, "checkSuite", "workflowRun", "workflow").name);
+	const id = string(check.databaseId);
+	// Only a job of GitHub's own has a workflow; its log is there once it ended.
+	const logged = workflow !== "" && id !== "" && hasLog(check);
 	return {
-		id: string(check.databaseId),
+		id,
+		...(logged ? { job: { repo, id } } : {}),
 		name: [workflow, string(check.name)].filter(Boolean).join(" / "),
 		state: stateOf(string(check.status), string(check.conclusion)),
 		url: link(check.detailsUrl),
+	};
+}
+
+/** Whether a job or its check has a log: GitHub keeps one of what ran, from its end on. */
+function hasLog({ status, conclusion }: Json): boolean {
+	return string(status).toUpperCase() === "COMPLETED" && string(conclusion).toUpperCase() !== "SKIPPED";
+}
+
+/** The REST API has the same words as GraphQL, in small letters. */
+const ranOf = ({ status, conclusion }: Json) => stateOf(string(status).toUpperCase(), string(conclusion).toUpperCase());
+
+/** How a run or job ended that may run again. */
+const AGAIN = ["failure", "cancelled", "timed_out", "startup_failure"];
+
+function runOf(run: Json): Run {
+	const title = string(run.display_title);
+	const name = string(run.name);
+	const ended = run.status === "completed";
+	return {
+		id: string(run.id),
+		name: [...new Set([name, title])].filter(Boolean).join(" · "),
+		branch: string(run.head_branch),
+		event: string(run.event),
+		state: ranOf(run),
+		at: time(run.run_started_at ?? run.created_at),
+		url: link(run.html_url),
+		again: ended && AGAIN.includes(string(run.conclusion)),
+		stop: !ended,
+	};
+}
+
+function jobOf(job: Json): Job {
+	return {
+		id: string(job.id),
+		name: string(job.name),
+		state: ranOf(job),
+		url: link(job.html_url),
+		log: hasLog(job),
+		again: job.status === "completed" && AGAIN.includes(string(job.conclusion)),
+		// GitHub stops only a whole run.
+		stop: false,
+	};
+}
+
+function fileOf(file: Json): File {
+	const from = string(file.previous_filename);
+	return {
+		path: string(file.filename),
+		...(from === "" ? {} : { from }),
+		state: FILES[string(file.status)] ?? "modified",
+		added: count(file.additions) ?? 0,
+		removed: count(file.deletions) ?? 0,
+		patch: string(file.patch),
 	};
 }
 
@@ -209,8 +282,9 @@ export const github: Adapter = {
 					.filter((review) => review.state === "APPROVED")
 					.map((review) => string(below(review, "author").login)),
 				offered: open && pull.viewerDidAuthor !== true && !approved,
+				changes: open && pull.viewerDidAuthor !== true,
 			},
-			checks: nodes(contexts).map(checkOf),
+			checks: nodes(contexts).map((check) => checkOf(check, ref.repo)),
 			threads: threads.map(threadOf),
 			// A review without words of its own is only the frame around its threads.
 			notes: inTime([...comments, ...reviews.filter((review) => string(review.body).trim() !== "")].map(noteOf)),
@@ -268,6 +342,87 @@ export const github: Adapter = {
 			...(source === repo ? {} : { head_repo: from.name }),
 		});
 		return count(record(made).number) ?? 0;
+	},
+
+	list: async (api, repo, which) => {
+		parts(repo);
+		const query = `repo:${repo} is:pr ${LISTS[which]} sort:updated-desc`;
+		const found = record((await api.graph(LIST, { query })).search);
+		const requests = nodes(found)
+			.filter((pull) => pull.number !== undefined)
+			.map((pull) => summaryOf(api.account.host, pull));
+		return { requests, cut: (count(found.issueCount) ?? 0) > requests.length };
+	},
+
+	files: async (api, { repo, number }) => {
+		parts(repo);
+		const pull = `repos/${repo}/pulls/${number}`;
+		const head = async () => string(below(await api.rest("GET", pull), "head").sha);
+		const before = await head();
+		const rows: Json[] = [];
+		let cut = false;
+		for (let page = 1; page <= FILE_PAGES; page++) {
+			const some = list(await api.rest("GET", `${pull}/files?per_page=100&page=${page}`));
+			rows.push(...some.map(record));
+			cut = some.length === 100;
+			if (!cut) break;
+		}
+		// The list does not say which commit it is about.
+		if ((await head()) !== before) throw new HostError(409, "new commits");
+		return { head: before, files: within(rows.map(fileOf)), cut };
+	},
+
+	review: async (api, { repo, number }, { head, verdict, body, comments }) => {
+		parts(repo);
+		await api.rest("POST", `repos/${repo}/pulls/${number}/reviews`, {
+			commit_id: head,
+			event: { comment: "COMMENT", approve: "APPROVE", changes: "REQUEST_CHANGES" }[verdict],
+			...(body.trim() === "" ? {} : { body }),
+			comments: comments.map((each) => ({
+				path: each.path,
+				body: each.body,
+				// A kept line is one of the new side, as on GitHub's own page.
+				...(each.new === undefined ? { side: "LEFT", line: each.old } : { side: "RIGHT", line: each.new }),
+			})),
+		});
+		return { comments: comments.length, body: true };
+	},
+
+	runs: async (api, repo, of) => {
+		const may = github.rank(api, repo);
+		const branch =
+			of.kind === "branch"
+				? of.branch
+				: of.kind === "default"
+					? string(record(await api.rest("GET", `repos/${repo}`)).default_branch)
+					: "";
+		const only = branch === "" ? "" : `&branch=${encodeURIComponent(branch)}`;
+		const found = record(await api.rest("GET", `repos/${repo}/actions/runs?per_page=30${only}`));
+		return { runs: list(found.workflow_runs).map(record).map(runOf), may: (await may) >= WRITE };
+	},
+
+	jobs: async (api, repo, run) => {
+		parts(repo);
+		const found = record(await api.rest("GET", `repos/${repo}/actions/runs/${run}/jobs?per_page=100`));
+		const jobs = list(found.jobs).map(record).map(jobOf);
+		return { jobs, cut: (count(found.total_count) ?? 0) > jobs.length };
+	},
+
+	log: async (api, repo, job, most) => {
+		parts(repo);
+		return api.tail(`repos/${repo}/actions/jobs/${job}/logs`, most);
+	},
+
+	control: async (api, repo, { kind, id }) => {
+		parts(repo);
+		const at = `repos/${repo}/actions`;
+		if (kind === "cancelJob") throw new HostError(0, "only a whole run can be stopped");
+		const paths = {
+			retryRun: `${at}/runs/${id}/rerun-failed-jobs`,
+			cancelRun: `${at}/runs/${id}/cancel`,
+			retryJob: `${at}/jobs/${id}/rerun`,
+		};
+		await api.rest("POST", paths[kind]);
 	},
 
 	rank: async (api, repo) => {

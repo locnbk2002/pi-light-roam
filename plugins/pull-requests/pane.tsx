@@ -19,9 +19,12 @@ import { type Found, PullRequests, type Ref, type Repository } from "./contract.
 import { CreateForm } from "./create.tsx";
 import { messages } from "./messages.ts";
 import { nameOf } from "./news.ts";
-import { BRANCH_MS, type Calls, Note, stateOf } from "./parts.tsx";
+import { BRANCH_MS, type Calls, Note, stateOf, Tabs } from "./parts.tsx";
+import { Pipelines } from "./pipelines.tsx";
+import { OnHost } from "./place.tsx";
 import styles from "./pull-requests.module.css";
 import { RequestView } from "./request.tsx";
+import { Requests } from "./requests.tsx";
 import { visible } from "./said.tsx";
 import { usePolling, useTurnEnds } from "./use-polling.ts";
 import { useRepository } from "./use-repository.ts";
@@ -66,9 +69,12 @@ function OfConversation({ session, conversation }: Where) {
 
 type Place = Where & { readonly at: Location; readonly calls: Calls };
 
+const TABS = ["branch", "requests", "pipelines"] as const;
+
 /** The repositories at `at`, one of them shown. */
 function Repositories({ at: folder, calls, session, conversation }: Place) {
 	const { t } = useMessages(messages);
+	const [tab, setTab] = useState<(typeof TABS)[number]>("branch");
 	// An agent may have pushed, switched or made one.
 	const turns = useTurnEnds(session, conversation);
 	const { list, error, refresh, pinned, shown, at, pick } = useRepository(
@@ -103,15 +109,28 @@ function Repositories({ at: folder, calls, session, conversation }: Place) {
 			) : null}
 			<ErrorLine text={error} />
 			{cut ? <Note>{t("repositoriesCut")}</Note> : null}
-			<Branch
-				at={at}
-				calls={calls}
-				conversation={conversation}
-				key={shown.root}
-				onRefresh={refresh}
-				session={session}
-				turns={turns}
-			/>
+			<Tabs names={TABS} onPick={setTab} picked={tab} />
+			{/* It stays while another one shows: a form half filled in is in it. */}
+			<div className={styles.tab} hidden={tab !== "branch"} key={`branch ${shown.root}`}>
+				<Branch
+					at={at}
+					calls={calls}
+					conversation={conversation}
+					onRefresh={refresh}
+					session={session}
+					turns={turns}
+				/>
+			</div>
+			{tab === "branch" ? null : (
+				<div className={styles.tab} key={`${tab} ${shown.root}`}>
+					<OnHost at={at} calls={calls} moment={String(turns)}>
+						{(place, branch) => {
+							const own = { calls, conversation, machine: at.machine, moment: String(turns), place, session };
+							return tab === "requests" ? <Requests {...own} /> : <Pipelines {...own} branch={branch} />;
+						}}
+					</OnHost>
+				</div>
+			)}
 		</>
 	);
 }

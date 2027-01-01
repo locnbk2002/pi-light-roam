@@ -46,6 +46,16 @@ export class Api {
 		}
 	}
 
+	/** The last `most` bytes of the text at `path`. */
+	async tail(path: string, most: number): Promise<string> {
+		// A log has escape sequences, which `gh` holds back unless told; older ones don't know the option.
+		const raw = this.account.provider === "github" ? ["--allow-escape-sequences"] : [];
+		let output = await this.#send([path, ...raw], undefined, most);
+		if (output.code !== 0 && /unknown flag/.test(output.error)) output = await this.#send([path], undefined, most);
+		if (output.code !== 0) throw failure(output);
+		return output.text;
+	}
+
 	/** Asks the GraphQL API. What it could not find is missing in the answer. */
 	async graph(query: string, variables: Json): Promise<Json> {
 		const output = await this.#send(["graphql"], { query, variables });
@@ -59,13 +69,13 @@ export class Api {
 		return record(answer.data);
 	}
 
-	#send(args: readonly string[], body: Json | undefined): Promise<Output> {
+	#send(args: readonly string[], body: Json | undefined, most = 0): Promise<Output> {
 		const { provider, host, login } = this.account;
 		const all = ["api", ...args, "--hostname", host];
 		if (body !== undefined) all.push("--input", "-");
 		const program = provider === "github" ? "gh" : "glab";
 		const at = { host, account: provider === "github" ? login : "" };
-		return this.#machine.send(program, at, all, body === undefined ? "" : JSON.stringify(body), this.#context);
+		return this.#machine.send(program, at, all, body === undefined ? "" : JSON.stringify(body), this.#context, most);
 	}
 }
 

@@ -5,7 +5,7 @@ import { pullRequestsPlugin } from "./plugin.ts";
 
 /** What the host calls it. */
 const one = (provider: Provider) => (provider === "gitlab" ? "merge request" : "pull request");
-const some = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
+const some = (count: number, what: string, more = `${what}s`) => `${count} ${count === 1 ? what : more}`;
 
 export const messages = pullRequestsPlugin.messages({
 	en: {
@@ -96,6 +96,65 @@ export const messages = pullRequestsPlugin.messages({
 		reopen: "Open again",
 		comment: "Comment",
 		commentNew: "Your comment",
+
+		back: "Back",
+		remote: "Repository on the host",
+		tabBranch: "This branch",
+		tabRequests: "Requests",
+		tabPipelines: "Pipelines",
+		tabOverview: "Overview",
+		tabFiles: "Changed files",
+
+		listWhich: "Which are listed",
+		listOpen: "Open",
+		listReview: "Waiting for my review",
+		listMine: "Created by me",
+		listMerged: "Merged",
+		listNone: "None here.",
+
+		runsWhich: "Which runs are listed",
+		runsBranch: (branch: string) => `Of ${branch}`,
+		runsDefault: "Of the default branch",
+		runsAll: "Of all branches",
+		runsNone: "No pipelines here.",
+		jobsNone: "No jobs yet.",
+		jobsHint: "Press a job to read its log.",
+		retry: "Run again",
+		stop: "Stop",
+		retrySure: (name: string) => `Run ${name} again?`,
+		retryText: "What failed or was stopped runs again. A job that deploys does so again.",
+		stopSure: (name: string) => `Stop ${name}?`,
+		stopText: "What runs now is stopped where it is.",
+		log: "Log",
+		logCut: "This is the end of the log. The rest is on the host.",
+		logEmpty: "There is no log yet, or it was deleted.",
+
+		filesCount: (count: number, hash: string) => `${some(count, "changed file")}${hash === "" ? "" : ` at ${hash}`}`,
+		filesHint: "Press a line's number to comment on it. Comments wait here until you send the review.",
+		filesOlder: "There are newer commits. Send or remove your comments to see them.",
+		fileFacts: (state: string, added: number, removed: number) => `${state} · +${added} −${removed}`,
+		fileAdded: "Added",
+		fileRemoved: "Deleted",
+		fileRenamed: "Renamed",
+		fileModified: "Changed",
+		fileNoText: "Nothing to show here: it is binary, empty, only renamed, or too large.",
+		lineComment: (line: number) => `Comment on line ${line}`,
+		reviewYours: "Your review",
+		reviewComments: (count: number) => some(count, "comment of yours", "comments of yours"),
+		reviewAdd: "Add to the review",
+		reviewDrop: "Remove",
+		reviewBody: "What you think of it as a whole",
+		reviewSend: "Send review",
+		reviewSure: (verdict: string) => `Send your review (${verdict})?`,
+		reviewText: (login: string, hash: string) => `As ${login}, about the commits up to ${hash}.`,
+		reviewSent: "Your review was sent.",
+		reviewPart: (sent: number, all: number, why: string) =>
+			`Only a part was sent: ${sent} of ${some(all, "comment")}. What is left is still here. ${why}`,
+		reviewFull: (max: number) => `A review holds ${max} comments at most. Send these first.`,
+		verdict: "Your verdict",
+		verdictComment: "Comment",
+		verdictApprove: "Approve",
+		verdictChanges: "Ask for changes",
 
 		ask: "Ask the agent to fix it",
 		asked: "Sent to the agent.",
