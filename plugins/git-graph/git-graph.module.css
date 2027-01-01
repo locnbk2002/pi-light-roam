@@ -1,0 +1,563 @@
+/* The Git graph: its tools, the rows with their lines, and what is picked. Elanor's tokens, but for the lines' colours. */
+
+.pane,
+.graph {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.graph {
+	container: git-graph / inline-size;
+}
+
+.note {
+	color: var(--semantic-color-text-secondary);
+}
+
+.again {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.repositories {
+	min-block-size: var(--semantic-dimension-size-medium);
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	text-overflow: ellipsis;
+}
+
+.tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.branch {
+	display: flex;
+	flex: 1 1 8rem;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	font: var(--semantic-typography-code-secondary);
+}
+
+.branch > bdi,
+.subject > bdi,
+.author,
+.path {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.panel {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	max-block-size: 50%;
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.panelHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.panelHead > :first-child {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.choices {
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.choice {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-small);
+	cursor: pointer;
+}
+
+.found {
+	display: flex;
+	flex-direction: column;
+	inline-size: 100%;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: none;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: inherit;
+	font: var(--semantic-typography-ui-secondary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.found:hover,
+.row:hover,
+.fileHead:hover {
+	background: var(--semantic-color-background-fill-secondary-hover);
+}
+
+.comparing {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-on-secondary-fill-information);
+}
+
+/* The commits, and over them what is picked; side by side where there is room. */
+.split {
+	position: relative;
+	display: flex;
+	flex: 1 1 0;
+	min-block-size: 0;
+}
+
+.commits {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.details {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	overflow-y: auto;
+	background: var(--semantic-color-background-canvas);
+	overflow-wrap: anywhere;
+}
+
+.split[data-picked] > .commits {
+	visibility: hidden;
+}
+
+@container git-graph (inline-size >= 52rem) {
+	.split[data-picked] > .commits {
+		visibility: visible;
+	}
+
+	.details {
+		position: static;
+		flex: 1 1 0;
+		padding-inline-start: var(--semantic-dimension-space-padding-medium);
+		border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	}
+}
+
+.list {
+	flex: 1 1 0;
+	min-block-size: 0;
+	overflow-y: auto;
+	/* The list itself keeps its place when rows appear above. */
+	overflow-anchor: none;
+}
+
+.list:focus-visible {
+	outline: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-information);
+	outline-offset: -2px;
+}
+
+.rows {
+	position: relative;
+}
+
+/* As high as `HEIGHT` in `commit-list.tsx` says. */
+.row {
+	position: absolute;
+	inset-inline: 0;
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	block-size: 28px;
+	padding-inline-end: var(--semantic-dimension-space-padding-small);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+}
+
+.row[aria-selected="true"] {
+	background: var(--semantic-color-background-fill-secondary-information);
+}
+
+.list:focus-visible .row[data-active] {
+	outline: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-information);
+	outline-offset: -2px;
+}
+
+/* The keyboard comes here when the details open; what is in them has marks of its own. */
+.details:focus {
+	outline: none;
+}
+
+.crowd {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.older {
+	position: sticky;
+	inset-block-end: 0;
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-align: center;
+}
+
+.lanes {
+	flex: none;
+	block-size: 100%;
+}
+
+.line,
+.dot,
+.hole {
+	fill: none;
+	vector-effect: non-scaling-stroke;
+}
+
+.line {
+	stroke-width: 2;
+}
+
+.line[data-dashed] {
+	stroke-dasharray: 3 3;
+}
+
+.dot {
+	stroke-width: 9;
+	stroke-linecap: round;
+}
+
+.hole {
+	stroke: var(--semantic-color-background-canvas);
+	stroke-width: 5;
+	stroke-linecap: round;
+}
+
+.hole[data-kind="stash"] {
+	stroke-width: 3;
+}
+
+.subject {
+	display: flex;
+	flex: 1 1 0;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.subject > bdi {
+	flex: 1 1 0;
+	min-inline-size: 4rem;
+}
+
+.facts {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.author {
+	max-inline-size: 9rem;
+}
+
+.ago {
+	min-inline-size: 2.5rem;
+	text-align: end;
+}
+
+.hash,
+.whole {
+	font: var(--semantic-typography-code-secondary);
+}
+
+.labels {
+	display: inline-flex;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	overflow: hidden;
+}
+
+.label {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	max-inline-size: 14rem;
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.label > bdi {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.label[data-git-label="head"] {
+	background: var(--semantic-color-background-fill-primary);
+	color: var(--semantic-color-text-on-primary-fill);
+}
+
+.label[data-git-label="branch"] {
+	background: var(--semantic-color-background-fill-secondary-positive);
+}
+
+.label[data-git-label="remote"] {
+	background: var(--semantic-color-background-fill-secondary-information);
+}
+
+.label[data-git-label="tag"] {
+	background: var(--semantic-color-background-fill-secondary-warning);
+}
+
+/* In the details there is room for every label. */
+.details .labels {
+	flex-wrap: wrap;
+}
+
+.details .label {
+	max-inline-size: 100%;
+}
+
+.detailsHead,
+.whole {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.title {
+	font-weight: 600;
+}
+
+.message {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	white-space: pre-wrap;
+}
+
+.message,
+.whole,
+.sides,
+.diff {
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.sides {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	align-items: baseline;
+	margin: 0;
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.sides > dt {
+	color: var(--semantic-color-text-secondary);
+}
+
+.sides > dd {
+	margin: 0;
+}
+
+.hashLink {
+	margin-inline-end: var(--semantic-dimension-space-gap-small);
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--semantic-color-text-link);
+	font: var(--semantic-typography-code-secondary);
+	cursor: pointer;
+}
+
+.files {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.fileHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: 100%;
+	min-block-size: var(--semantic-dimension-size-small);
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: inherit;
+	font: var(--semantic-typography-code-secondary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.fileHead > svg {
+	flex: none;
+}
+
+.path {
+	flex: 1 1 0;
+	min-inline-size: 0;
+}
+
+.previous {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.status {
+	flex: none;
+	color: var(--semantic-color-text-information);
+	text-decoration: none;
+}
+
+.added,
+.status[data-status="added"] {
+	color: var(--semantic-color-text-positive);
+}
+
+.removed,
+.status[data-status="deleted"],
+.status[data-status="conflict"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.diff {
+	overflow-x: auto;
+	font: var(--semantic-typography-code-secondary);
+	tab-size: 4;
+}
+
+/* `CodeLines` draws spans; the lines are as wide as the widest, so their fills are too. */
+.diff > span,
+.diff [data-code-block] {
+	display: block;
+	inline-size: max-content;
+	min-inline-size: 100%;
+}
+
+.diffLine {
+	min-block-size: 1lh;
+	white-space: pre;
+}
+
+.diffLine[data-line="added"] {
+	background: var(--semantic-color-background-fill-secondary-positive);
+}
+
+.diffLine[data-line="removed"] {
+	background: var(--semantic-color-background-fill-secondary-negative);
+}
+
+.diffLine[data-line="hunk"],
+.diffLine[data-line="note"] {
+	color: var(--semantic-color-text-secondary);
+}
+
+.number,
+.sign {
+	display: inline-block;
+	inline-size: 5ch;
+	padding-inline-end: 1ch;
+	color: var(--semantic-color-text-secondary);
+	text-align: end;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.sign {
+	inline-size: 2ch;
+}
+
+/* Two lines a row: the message over who, when and the hash. */
+.list[data-two-lines] {
+	.row {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		row-gap: 0;
+		block-size: 44px;
+	}
+
+	.lanes {
+		grid-row: 1 / span 2;
+		block-size: 44px;
+	}
+
+	.subject {
+		align-self: end;
+	}
+
+	/* The uncommitted changes have no second line. */
+	.subject:last-child {
+		grid-row: 1 / span 2;
+		align-self: center;
+	}
+
+	.facts {
+		align-self: start;
+		min-inline-size: 0;
+	}
+
+	.ago {
+		min-inline-size: 0;
+	}
+}
+
+/* A phone: the pane reaches the screen's edges, and what is pressed is as large as a finger. */
+@media (width < 48rem) {
+	.pane {
+		padding-inline: var(--semantic-dimension-space-padding-small);
+	}
+
+	.repositories,
+	.choice,
+	.found,
+	.fileHead,
+	.hashLink {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+
+	.hashLink {
+		min-inline-size: var(--semantic-dimension-size-x-large);
+	}
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.git-graph",
+  "version": "0.0.0",
+  "title": "Git graph",
+  "description": "The history of a session's repository as a graph: branches, merges, tags, stashes, commits and their diffs. Only for looking.",
+  "icon": "history",
+  "requires": ["pi.environments", "pi.files", "pi.harness", "pi.sessions", "pi.sign-in", "pi.transcript"]
+}
