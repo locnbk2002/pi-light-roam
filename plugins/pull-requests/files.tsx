@@ -241,12 +241,13 @@ function Send({
 	// It keeps the server's object until the answer is there, also when the person leaves the session meanwhile.
 	const action = useAction(calls);
 	const [picked, setPicked] = useState<Verdict>("comment");
-	const { comments, body, sending, said, doubt } = draft;
+	const { comments, body, sending, said, doubt, given } = draft;
 	const locked = sending || doubt !== undefined;
+	const fresh = (verdict: Verdict) => given?.head !== files.head || given.verdict !== verdict;
 	const offered: Verdict[] = [
 		"comment",
-		...(review.offered ? (["approve"] as const) : []),
-		...(review.changes ? (["changes"] as const) : []),
+		...(review.offered && fresh("approve") ? (["approve"] as const) : []),
+		...(review.changes && fresh("changes") ? (["changes"] as const) : []),
 	];
 	const verdict = offered.includes(picked) ? picked : "comment";
 	const something = body.trim() !== "" || (verdict !== "changes" && comments.length > 0) || verdict === "approve";
@@ -255,10 +256,10 @@ function Send({
 		// Another view may send it at this moment.
 		if (head === "" || now().sending || now().doubt !== undefined) return;
 		edit(({ said: _before, ...rest }) => ({ ...rest, sending: true }));
-		const given = { head, version, verdict, body, comments: comments.map(({ id: _id, ...comment }) => comment) };
+		const sent = { head, version, verdict, body, comments: comments.map(({ id: _id, ...comment }) => comment) };
 		await action.overlap(async (ctx) => {
 			try {
-				const answer = await calls.review({ machine, ref: summary.ref, login, review: given }, ctx);
+				const answer = await calls.review({ machine, ref: summary.ref, login, review: sent }, ctx);
 				const gone = new Set(comments.slice(0, answer.comments).map(({ id }) => id));
 				const open = comments.slice(answer.comments, answer.comments + (answer.doubt?.comments ?? 0)).map(({ id }) => id);
 				const why = answer.why === undefined ? undefined : visible(text(answer.why));
@@ -269,6 +270,7 @@ function Send({
 					// What was sent is not sent again; the rest stays to try once more.
 					comments: rest.comments.filter(({ id }) => !gone.has(id)),
 					body: answer.body && rest.body === body ? "" : rest.body,
+					given: why === undefined && verdict !== "comment" ? { head, verdict } : rest.given,
 					doubt: doubtOf({
 						ids: open,
 						body: answer.doubt?.body === true,
@@ -302,6 +304,7 @@ function Send({
 			...rest,
 			comments: rest.comments.filter(({ id }) => !there || id !== what),
 			body: there && what === "body" ? "" : rest.body,
+			given: there && what === "verdict" && open?.verdict !== undefined ? { head: files.head, verdict: open.verdict } : rest.given,
 			doubt:
 				open &&
 				doubtOf({
@@ -313,8 +316,8 @@ function Send({
 	const inDoubt: { readonly what: number | "body" | "verdict"; readonly name: string }[] = [
 		...comments
 			.filter(({ id }) => doubt?.ids.includes(id))
-			.map((each) => ({ what: each.id, name: `${each.path}:${each.new ?? each.old}: ${plain(each.body)}` })),
-		...(doubt?.body ? [{ what: "body" as const, name: plain(body) }] : []),
+			.map((each) => ({ what: each.id, name: `${each.path}:${each.new ?? each.old}: ${plain(each.body, 2000)}` })),
+		...(doubt?.body ? [{ what: "body" as const, name: plain(body, 2000) }] : []),
 		...(doubt?.verdict === undefined ? [] : [{ what: "verdict" as const, name: t(VERDICTS[doubt.verdict]) }]),
 	];
 	return (
