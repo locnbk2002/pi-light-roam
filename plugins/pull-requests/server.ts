@@ -402,7 +402,8 @@ class Desk {
 		const named = await this.#named(own, places[0], follows, ctx);
 		const requests = new Map<string, Summary>();
 		for (const each of [...named, ...found.flatMap((each) => each.requests)]) requests.set(each.url, each);
-		const pushed = found.find((each) => each.pushed !== undefined && each.targets.length > 0);
+		const there = found.filter((each) => each.pushed !== undefined);
+		const pushed = there.find((each) => each.targets.length > 0);
 		const targets = (pushed?.targets ?? []).filter(
 			// A branch is no change to itself.
 			({ repo, base }) => base !== "" && !(base === branch && repo.toLowerCase() === pushed!.place.repo.toLowerCase()),
@@ -412,7 +413,7 @@ class Desk {
 			branch,
 			requests: [...requests.values()].sort(byState),
 			...(pushed === undefined || targets.length === 0
-				? {}
+				? { without: pushed !== undefined ? "isBase" : there.length > 0 ? "archived" : "notPushed" }
 				: {
 						create: {
 							source: pushed.place.repo,

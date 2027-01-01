@@ -194,7 +194,7 @@ function Branch({
 			)}
 			{open ? null : value.create === undefined ? (
 				shown === undefined && value.problems.length === 0 ? (
-					<Note>{t("notPushed")}</Note>
+					<Note>{t(value.without ?? "notPushed", visible(branch))}</Note>
 				) : null
 			) : (
 				<CreateForm
