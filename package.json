@@ -20,7 +20,8 @@
       "plugins/effort-judge",
       "plugins/session-title",
       "plugins/pull-requests",
-      "plugins/ask-user"
+      "plugins/ask-user",
+      "plugins/usage"
     ]
   },
   "pi": {

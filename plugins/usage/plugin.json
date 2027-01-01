@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.usage",
+  "version": "0.0.0",
+  "title": "Usage",
+  "description": "How much of the Claude and ChatGPT subscriptions a session may use is used up: the 5-hour and the weekly limit, each with its reset. For people beside the chat, and for other plugins.",
+  "icon": "monitoring",
+  "requires": ["pi.providers", "pi.sessions", "pi.transcript"]
+}
