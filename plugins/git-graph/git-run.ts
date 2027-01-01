@@ -20,33 +20,30 @@ export type Output = { readonly code: number; readonly text: string; readonly er
 /** A machine as its commands need it. */
 export type Host = {
 	readonly env: ExecutionEnv;
-	/** Where the person's own settings are. With `PATH`, all a command gets of the machine's environment. */
+	/** Where the person's own settings are: all a command gets of the machine's environment. */
 	readonly around: Readonly<Record<string, string>>;
-	/** Where programs are: the folders of `PATH` outside the session's, links in them followed. */
-	readonly programs: readonly ProgramFolder[];
+	/** Each Git that `PATH` leads to, in its order, links followed; none from the session's folders. */
+	readonly gits: readonly string[];
 	/** Where the person's programs keep what can be made again. */
 	readonly cache: string;
 };
 
-/** `git`: the file that Git there is in the end, where the folder has one. */
-type ProgramFolder = { readonly folder: string; readonly git: string | undefined };
+/** A folder Git runs in, and the whole path of the Git that does. */
+export type Workplace = { readonly root: FolderPath; readonly git: string };
 
-/** What runs for one folder: Git by its whole path, and the `PATH` it gets. */
-export type Programs = { readonly git: string; readonly path: string };
-
-/** A folder Git runs in, and what runs there. */
-export type Workplace = { readonly root: FolderPath; readonly programs: Programs };
+/** Where a program may find others: the system's own, whatever the `PATH` of the account says. Git needs none. */
+const SYSTEM = "/usr/bin:/bin";
 
 /** Asks for what `Host` has. The one command that inherits the machine's environment: it starts no program. */
 const ASK = `printf '%s\\0' "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 set -f
 IFS=:
 for folder in $PATH; do
-	[ -f "$folder/git" ] && [ -x "$folder/git" ] && has=git || has=
-	printf '%s\\0' "$has" "$folder"
+	# A place relative to where a command runs would be one in the repository.
+	case $folder in /*) [ -f "$folder/git" ] && [ -x "$folder/git" ] && printf '%s\\0' "$folder/git" ;; esac
 done`;
 
-/** The machine behind `env`. No program is taken from `theirs`, the folders the session's agents work in. */
+/** The machine behind `env`. No Git is taken from `theirs`, the folders the session's agents work in. */
 export async function hostOf(env: ExecutionEnv, theirs: readonly string[], context: Context): Promise<Host> {
 	let text = "";
 	let error = "";
@@ -56,40 +53,26 @@ export async function hostOf(env: ExecutionEnv, theirs: readonly string[], conte
 	};
 	const asked = await env.exec(["/bin/sh", "-c", ASK], { cwd: "/", timeout: TIMEOUT, onOutput }, context);
 	context.abortSignal?.throwIfAborted();
-	const [home, settings, cache, ...rest] = text.split("\0");
+	const [home, settings, cache, ...listed] = text.split("\0");
 	if (!asked.ok || cache === undefined) throw refusal(messages.message("failed", firstLine(error)));
-	const listed: { folder: string; git: boolean }[] = [];
-	for (let at = 0; at + 1 < rest.length; at += 2) listed.push({ folder: rest[at + 1]!, git: rest[at] !== "" });
-	const real = async (path: string) => {
-		const found = await env.canonicalPath(path, context);
-		return found.ok && !inFolders(theirs, found.value) ? found.value : undefined;
-	};
-	const programs = await Promise.all(
-		listed
-			// A place relative to where a command runs would be one in the repository.
-			.filter(({ folder }) => folder.startsWith("/"))
-			.map(async ({ folder, git }) => ({
-				folder: await real(folder),
-				git: git ? await real(`${folder}/git`) : undefined,
-			})),
-	);
+	const real = await Promise.all(listed.filter(Boolean).map((path) => env.canonicalPath(path, context)));
+	const gits = real.flatMap((each) => (each.ok && !inFolders(theirs, each.value) ? [each.value] : []));
 	return {
 		env,
 		around: { HOME: home!, ...(settings === "" ? {} : { XDG_CONFIG_HOME: settings! }) },
-		programs: programs.filter((each): each is ProgramFolder => each.folder !== undefined),
+		gits,
 		cache: cache.startsWith("/") ? cache : `${home}/.cache`,
 	};
 }
 
-/** What runs in `folder`: nothing from in there, nor from the repository around it. An agent can write to both. */
-export async function programsFor({ env, programs }: Host, folder: FolderPath, context: Context): Promise<Programs> {
+/** The Git for `folder`: none from in there, nor from the repository around it. An agent can write to both. */
+export async function gitFor({ env, gits }: Host, folder: FolderPath, context: Context): Promise<string> {
 	const above = folder.split("/").map((_name, at, names) => names.slice(0, at + 1).join("/"));
-	const git = await Promise.all(above.map((path) => env.fileInfo(`${path}/.git`, context)));
-	const theirs = [folder, ...above.filter((_path, at) => git[at]!.ok).map((path) => path || "/")];
-	const usable = programs.filter((each) => !inFolders(theirs, each.folder));
-	const found = usable.find((each) => each.git !== undefined && !inFolders(theirs, each.git));
-	if (found === undefined) throw refusal(messages.message("noGit"));
-	return { git: `${found.folder}/git`, path: usable.map((each) => each.folder).join(":") };
+	const looked = await Promise.all(above.map((path) => env.fileInfo(`${path}/.git`, context)));
+	const theirs = [folder, ...above.filter((_path, at) => looked[at]!.ok).map((path) => path || "/")];
+	const git = gits.find((each) => !inFolders(theirs, each));
+	if (git === undefined) throw refusal(messages.message("noGit"));
+	return git;
 }
 
 /** How long a command may take, in seconds. */
@@ -167,12 +150,12 @@ export class Git {
 		let text = "";
 		let error = "";
 		let cut = false;
-		const { root, programs } = this.#place;
+		const { root, git } = this.#place;
 		const result = await this.#host.env.exec(
-			[programs.git, ...OPTIONS, ...this.#setup.options, ...args],
+			[git, ...OPTIONS, ...this.#setup.options, ...args],
 			{
 				cwd: root,
-				env: { ...this.#host.around, PATH: programs.path, ...ENV, ...this.#setup.env },
+				env: { ...this.#host.around, PATH: SYSTEM, ...ENV, ...this.#setup.env },
 				inheritEnv: false,
 				timeout: TIMEOUT,
 				onOutput: (part, _context, { stream }) => {

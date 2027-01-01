@@ -110,7 +110,7 @@ export async function withSnapshot<T>(
 	]);
 	const all = startsOf(names, undefined);
 	const starts = chosen === undefined ? all : startsOf(names, chosen);
-	const scratch = await scratchOf(host, place, context);
+	const scratch = await scratchOf(host, context);
 	const name = `snapshot-${randomUUID()}`;
 	const folder = `${scratch}/${name}`;
 	try {
@@ -145,8 +145,9 @@ export async function withSnapshot<T>(
 			GIT_INDEX_FILE: place.index,
 			GIT_CONFIG_GLOBAL: "/dev/null",
 		};
+		const git = new Git(host, place, context, { env: ours, options });
 		return await work({
-			git: new Git(host, place, context, { env: ours, options }),
+			git,
 			names,
 			from: chosen === undefined ? "all" : "chosen",
 			empty: starts.length === 0,
@@ -164,6 +165,14 @@ export async function withSnapshot<T>(
 					options: [...options, "-c", "core.sparseCheckout=false"],
 				});
 				await adding.must(["add", "--intent-to-add", "--", path], KB);
+				// Git reads attributes that a sparse checkout leaves off the disk from the index.
+				const above = path.split("/").map((_name, at, names) => [...names.slice(0, at), ".gitattributes"].join("/"));
+				const known = await git.must(["ls-files", "--stage", "-z", "--", ...above], MB);
+				const entries = known.text.split("\0").flatMap((entry) => {
+					const [, mode, hash, name] = /^(\d+) (\w+) 0\t([^]*)$/.exec(entry) ?? [];
+					return name === undefined ? [] : ["--cacheinfo", `${mode},${hash},${name}`];
+				});
+				if (entries.length > 0) await adding.must(["update-index", "--add", ...entries], KB);
 				return new Git(host, place, context, { env: own, options });
 			},
 		});
@@ -172,14 +181,17 @@ export async function withSnapshot<T>(
 	}
 }
 
-/** Makes the folder `$1` for this account alone. Not through a link: what is in there is removed one day. */
+/**
+ * Makes the folder `$1` for this account alone. Not through a link: what is in there is removed one day. The programs
+ * have whole paths, so that none is looked for.
+ */
 const MAKE = `umask 077
-mkdir -p "$1" && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] && chmod 700 "$1"`;
+/bin/mkdir -p "$1" && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] && /bin/chmod 700 "$1"`;
 
 /** The folder for the server's own Git folders, which no other account can look into. */
-async function scratchOf({ env, cache }: Host, { programs }: Place, context: Context): Promise<string> {
+async function scratchOf({ env, cache }: Host, context: Context): Promise<string> {
 	const scratch = `${cache}/pi-git-graph`;
-	const how = { cwd: "/", env: { PATH: programs.path }, inheritEnv: false, timeout: TIMEOUT };
+	const how = { cwd: "/", inheritEnv: false, timeout: TIMEOUT };
 	const made = await env.exec(["/bin/sh", "-c", MAKE, "sh", scratch], how, context);
 	context.abortSignal?.throwIfAborted();
 	if (!made.ok || made.value.exitCode !== 0) throw refusal(messages.message("noScratch", scratch));

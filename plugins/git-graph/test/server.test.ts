@@ -426,6 +426,46 @@ describe("a commit and a comparison", () => {
 		}
 	});
 
+	it("shows in a diff the one file alone where the other side has a folder of its name", async () => {
+		const repo = repository(folder());
+		const name = "[a]*?";
+		// Long enough that no two of them are like each other.
+		const text = (word: string) => `${word}\n`.repeat(5);
+		const from = repo.commit("Base", {
+			"up/in": text("up in"),
+			"up/deep/in": text("up deep"),
+			down: text("down"),
+			[`${name}/in`]: text("odd in"),
+			[`${name}/deep/in`]: text("odd deep"),
+			"moves/a": text("moves"),
+			"moves/b": text("stays behind"),
+			goes: text("goes"),
+		});
+		for (const path of ["up", "down", name, "moves", "goes"]) rmSync(join(repo.folder, path), { recursive: true });
+		repo.write({ up: text("now up"), "down/in": text("down in"), [name]: text("odd"), moves: text("moves") });
+		repo.write({ "goes/in": text("goes"), "goes/other": text("other") });
+		const of = about(repo.folder);
+		const shown = async (span: Span, path: string, previous?: string) =>
+			(await of.patch(span, path, previous)).match(/^(?:diff --git .*|[-+](?![-+]).*)$/gm)?.join("|");
+		const one = (path: string, sign: string, word: string) =>
+			[`diff --git a/${path} b/${path}`, ...Array<string>(5).fill(sign + word)].join("|");
+		const look = async (span: Span) => {
+			assert.equal(await shown(span, "up"), one("up", "+", "now up"));
+			assert.equal(await shown(span, "up/in"), one("up/in", "-", "up in"));
+			assert.equal(await shown(span, "down"), one("down", "-", "down"));
+			assert.equal(await shown(span, "down/in"), one("down/in", "+", "down in"));
+			assert.equal(await shown(span, name), one(name, "+", "odd"));
+			assert.equal(await shown(span, "moves", "moves/a"), one("moves", "+", "moves"));
+			assert.equal(await shown(span, "goes/in", "goes"), one("goes/in", "+", "goes"));
+			for (const path of ["up/", "up/.", "down/", "./up", "moves/../up", "."])
+				assert.equal(await of.patch(span, path), "", `${path} is no file`);
+		};
+		await look({ from, to: WORKING });
+		const to = repo.commit("Turned around");
+		await look({ from, to });
+		await look({ from, to: WORKING });
+	});
+
 	it("shows a new file as Git will once it is added, and adds nothing", async () => {
 		const repo = repository(folder());
 		repo.commit("Base", { ".gitattributes": "*.bin -diff\n", f: "f\n" });
@@ -812,11 +852,12 @@ describe("a repository nobody trusts", () => {
 		const { mark, program } = marking();
 		// One in the repository, one where the session works, and a folder outside whose `git` leads into the repository.
 		const [theirs, here, linked] = [join(repo.folder, "bin"), join(inside, "bin"), folder()];
+		const names = ["git", "mkdir", "chmod", "sh"];
 		for (const each of [theirs, here]) {
 			mkdirSync(each);
-			cpSync(program, join(each, "git"));
+			for (const name of names) cpSync(program, join(each, name));
 		}
-		symlinkSync(join(theirs, "git"), join(linked, "git"));
+		for (const name of names) symlinkSync(join(theirs, name), join(linked, name));
 		const through = join(folder(), "bin");
 		symlinkSync(theirs, through);
 		const bad = [theirs, here, linked, through, ".", "", "bin"];
@@ -831,12 +872,13 @@ describe("a repository nobody trusts", () => {
 		});
 		const [first, ...more] = await between(
 			() => {},
-			async () => assert.equal((await of.status()).changes, 2),
+			async () => assert.equal((await of.status()).changes, 8),
 			{ PATH: [...bad, good].join(":") },
 		);
 		assert.match(first![0]!, /^\/.+\/git$/);
-		const real = good.split(":").filter(existsSync).map((path) => realpathSync(path));
-		assert.deepEqual([...given], [[linked, ...real].join(":")], "nor does Git find a program of theirs");
+		const real = good.split(":").map((path) => join(path, "git")).find((path) => existsSync(path));
+		assert.equal(first![0], realpathSync(real!));
+		assert.deepEqual([...given], ["/usr/bin:/bin", undefined], "nor is another program of theirs found");
 		for (const [command] of more) assert.equal(command, first![0]);
 		for (const path of ["", bad.join(":")]) {
 			const ran = await between(() => {}, () => refused(of.status(), "invalid", "noGit"), { PATH: path });
@@ -868,11 +910,20 @@ describe("a repository nobody trusts", () => {
 		repo.write({ "c/new": "new\n" });
 		assert.match(await of.patch({ to: WORKING }, "c/new"), /^\+new$/m, "one outside the sparse folders");
 		rmSync(join(wide, "c"), { recursive: true });
+		repo.git("sparse-checkout", "disable");
+		repo.commit("Attributes", { "b/.gitattributes": "deep/x -diff\n" });
+		repo.git("sparse-checkout", "set", "a");
+		repo.write({ "b/deep/x": "x\n", "b/deep/y": "y\n" });
+		assert.ok(!existsSync(join(wide, "b", ".gitattributes")));
+		assert.match(await of.patch({ to: WORKING }, "b/deep/x"), /^Binary files/m);
+		assert.match(await of.patch({ to: WORKING }, "b/deep/y"), /^\+y$/m);
+		rmSync(join(wide, "b"), { recursive: true });
+		repo.write({ "a/f": "ten\n" });
 		repo.git("update-index", "--split-index");
 		assert.equal((await of.status()).changes, 1, "also with its index in two files");
 		const shallow = join(folder(), "shallow");
 		repo.git("clone", "--quiet", "--depth=1", `file://${wide}`, shallow);
-		assert.deepEqual(subjects(await about(shallow).rows()), ["Next"]);
+		assert.deepEqual(subjects(await about(shallow).rows()), ["Attributes"]);
 	});
 
 	it("waits for no lock and leaves none", async () => {
@@ -1222,13 +1273,31 @@ describe("who may look", () => {
 					await between(early, () => refused(answer(), "invalid"));
 				});
 
+		it("reads no file behind a link for a deleted one above it", async () => {
+			const { repo, outside, viewer, lead } = await beside();
+			repo.write({ "top/sub/f": "one\n" });
+			repo.commit("A folder more");
+			rmSync(join(repo.folder, "g"));
+			repo.write({ "g/sub/f": "new\n" });
+			repo.git("add", "--all");
+			// What Git would read of g/sub/f comes from outside from now on.
+			const change = onceBefore("--unified=3", () => lead(join(repo.folder, "g", "sub")));
+			await between(change, async () => {
+				const patch = await viewer.patch({ to: WORKING }, "g");
+				assert.match(patch, /^deleted file[^]*-one\n$/m);
+				assert.doesNotMatch(patch, /sub|hidden/);
+			});
+			assert.match(await viewer.patch({ to: WORKING }, "top"), /^$/);
+			assert.ok(existsSync(join(outside, "f")));
+		});
+
 		it("refuses an untracked file whose folder led out before, and does again", async () => {
 			const { repo, outside, viewer, lead } = await beside();
 			const dir = join(repo.folder, "dir");
 			const own = join(folder(), "own");
 			lead();
 			const change = (args: readonly string[]) => {
-				if (args.includes("ls-files")) {
+				if (args.includes("--others")) {
 					renameSync(dir, `${own}-link`);
 					repo.write({ "dir/new": "new\n" });
 				}

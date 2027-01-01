@@ -197,9 +197,16 @@ async function endsOf(snapshot: Snapshot, { from, to }: Span): Promise<Ends> {
 	return { from: parents[0] ?? emptyTree, to: end, untracked: stashed ? parents[2] : undefined };
 }
 
-/** `git diff` between `ends`, about `paths` alone where there are any. */
+/**
+ * `git diff` between `ends`, about the files `paths` alone where there are any. Git takes a path for all below it too,
+ * which another side may have where this one has a file.
+ */
 function diff(git: Git, how: readonly string[], ends: readonly string[], paths: readonly string[], limit: number) {
-	return git.must(["diff", ...DIFF_FLAGS, ...how, ...ends, "--", ...paths], limit);
+	const only = paths.flatMap((path) => [
+		`:(literal)${path}`,
+		`:(exclude,glob)${path.replace(/[\\*?[\]]/g, "\\$&")}/**`,
+	]);
+	return git.must(["--no-literal-pathspecs", "diff", ...DIFF_FLAGS, ...how, ...ends, "--", ...only], limit);
 }
 
 /** The files `span` changed. */
@@ -267,7 +274,13 @@ async function changesOnDisk(git: Git, from: string) {
 export async function patchOf(snapshot: Snapshot, span: Span, path: string, previous: string | undefined) {
 	const { git, emptyTree } = snapshot;
 	const { from, to, untracked } = await endsOf(snapshot, span);
-	const paths = previous === undefined ? [path] : [previous, path];
+	// Of a file that moved below its old name, or up in its folder's place, the diff has it as new: what else is below the
+	// upper name can't be left out otherwise.
+	const nested = previous !== undefined && (path.startsWith(`${previous}/`) || previous.startsWith(`${path}/`));
+	const paths = previous === undefined || nested ? [path] : [previous, path];
+	// No name of a file. With a slash at its end it is another repository inside this one: there is nothing to show.
+	const named = paths.every((each) => each.split("/").every((name) => !["", ".", ".."].includes(name)));
+	if (!named) return { text: "", cut: false };
 	if (to === undefined) return patchOnDisk(snapshot, from, path, paths);
 	let out = await diff(git, ["--unified=3"], [from, to], paths, PATCH_MAX);
 	if (out.text === "" && untracked !== undefined)
@@ -285,8 +298,6 @@ async function patchOnDisk(snapshot: Snapshot, from: string, path: string, paths
 	const { git, filesAt } = snapshot;
 	const before = await filesAt(paths);
 	const fresh = await isUntracked(git, path);
-	// A folder is another repository inside this one: there is nothing to show.
-	if (fresh && path.endsWith("/")) return { text: "", cut: false };
 	const out = fresh
 		? await diff(await snapshot.knowing(path), ["--unified=3"], [from], [path], PATCH_MAX)
 		: await diff(git, ["--unified=3"], [from], paths, PATCH_MAX);

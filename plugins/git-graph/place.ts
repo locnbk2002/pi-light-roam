@@ -4,14 +4,15 @@
 
 import type { Context, FolderPath } from "@earendil-works/pi-roam/v1";
 import { type ExecutionEnv, placedFolder } from "@earendil-works/pi-roam/v1/server";
-import { firstLine, Git, type Host, type Programs, programsFor, refusal } from "./git-run.ts";
+import { firstLine, Git, gitFor, type Host, refusal } from "./git-run.ts";
 import { messages } from "./messages.ts";
 
 /** A repository's paths, links in them followed. */
 export type Place = {
 	/** The work tree. */
 	readonly root: FolderPath;
-	readonly programs: Programs;
+	/** The Git that reads it. */
+	readonly git: string;
 	/** What is this work tree's own, such as its HEAD. */
 	readonly own: string;
 	/** What all its work trees share, such as the branches: equal for two work trees of one repository. */
@@ -30,12 +31,12 @@ export type Place = {
 /** The repository that holds `folder`; none outside any. */
 export async function placeOf(host: Host, folder: FolderPath, context: Context): Promise<Place | undefined> {
 	const { env } = host;
-	const programs = await programsFor(host, folder, context);
+	const git = await gitFor(host, folder, context);
 	const names = ["objects", "index", "shallow", "info/exclude", "info/attributes", "info/sparse-checkout"];
 	const paths = names.flatMap((name) => ["--git-path", name]);
 	const asked = ["--show-toplevel", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir", ...paths];
-	const git = new Git(host, { root: folder, programs }, context);
-	const out = await git.run(["rev-parse", ...asked, "--show-object-format"], 64 * 1024);
+	const ask = ["rev-parse", ...asked, "--show-object-format"];
+	const out = await new Git(host, { root: folder, git }, context).run(ask, 64 * 1024);
 	if (out.code !== 0) {
 		// A bare repository has no work tree: a session does not work in one.
 		if (/not a git repository|must be run in a work tree/.test(out.error)) return undefined;
@@ -55,7 +56,7 @@ export async function placeOf(host: Host, folder: FolderPath, context: Context):
 	if (!root.ok || realOwn === undefined || realShared === undefined || realObjects === undefined) return undefined;
 	return {
 		root: root.value,
-		programs,
+		git,
 		own: realOwn,
 		shared: realShared,
 		objects: realObjects,
