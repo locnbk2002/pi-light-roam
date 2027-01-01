@@ -19,7 +19,8 @@
       "plugins/git-graph",
       "plugins/effort-judge",
       "plugins/session-title",
-      "plugins/pull-requests"
+      "plugins/pull-requests",
+      "plugins/ask-user"
     ]
   },
   "pi": {
