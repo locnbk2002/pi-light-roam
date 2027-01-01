@@ -1,0 +1,29 @@
+/* The questions' form. Elanor's tokens. */
+
+.words,
+.question,
+.option {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.question {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.option {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.description {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.veiled {
+	visibility: hidden;
+}

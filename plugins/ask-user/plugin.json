@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "locbt.ask-user",
+  "version": "0.1.0",
+  "title": "Ask user",
+  "description": "Lets agents ask you up to four questions at once, with explained options, one or several picks, and always room for an answer in your own words.",
+  "icon": "chat_bubble",
+  "requires": ["pi.harness", "pi.sessions", "pi.transcript"]
+}
