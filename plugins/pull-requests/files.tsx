@@ -8,10 +8,11 @@ import { ConfirmPopover, ErrorLine, useAction, useErrorText, useMessages, useMes
 import { useMemo, useState } from "react";
 import { COMMENTS_MAX, type Details, type File, type Files, type LineComment, type Verdict } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { plain } from "./news.ts";
 import { type Calls, Note } from "./parts.tsx";
 import { type Row, rowsOf } from "./patch.ts";
 import styles from "./pull-requests.module.css";
-import { type Draft, type Kept, nextId, useDraft } from "./review-draft.ts";
+import { type Draft, doubtOf, type Kept, nextId, useDraft } from "./review-draft.ts";
 import { Said, visible } from "./said.tsx";
 import { usePolling } from "./use-polling.ts";
 import { Write } from "./write.tsx";
@@ -268,7 +269,11 @@ function Send({
 					// What was sent is not sent again; the rest stays to try once more.
 					comments: rest.comments.filter(({ id }) => !gone.has(id)),
 					body: answer.body && rest.body === body ? "" : rest.body,
-					doubt: open.length > 0 || answer.doubt?.body ? { ids: open, body: answer.doubt?.body === true } : undefined,
+					doubt: doubtOf({
+						ids: open,
+						body: answer.doubt?.body === true,
+						verdict: answer.doubt?.verdict === true ? verdict : undefined,
+					}),
 					said: { text: part, bad: why !== undefined },
 				}));
 			} catch (error) {
@@ -278,19 +283,40 @@ function Send({
 				edit((rest) => ({
 					...rest,
 					sending: false,
-					doubt: lost && (comments.length > 0 || body !== "") ? { ids: comments.map(({ id }) => id), body: body !== "" } : undefined,
+					doubt: lost
+						? doubtOf({
+								ids: comments.map(({ id }) => id),
+								body: body.trim() !== "",
+								verdict: verdict === "comment" ? undefined : verdict,
+							})
+						: undefined,
 					said: { text: words, bad: true },
 				}));
 			}
 		});
 		await onSent();
 	};
-	const settle = (there: boolean) =>
+	/** Takes one thing out of doubt; one that is there is not sent again. */
+	const settle = (there: boolean, what: number | "body" | "verdict") =>
 		edit(({ doubt: open, said: _said, ...rest }) => ({
 			...rest,
-			comments: rest.comments.filter(({ id }) => !there || !open?.ids.includes(id)),
-			body: there && open?.body ? "" : rest.body,
+			comments: rest.comments.filter(({ id }) => !there || id !== what),
+			body: there && what === "body" ? "" : rest.body,
+			doubt:
+				open &&
+				doubtOf({
+					ids: open.ids.filter((id) => id !== what),
+					body: open.body && what !== "body",
+					verdict: what === "verdict" ? undefined : open.verdict,
+				}),
 		}));
+	const inDoubt: { readonly what: number | "body" | "verdict"; readonly name: string }[] = [
+		...comments
+			.filter(({ id }) => doubt?.ids.includes(id))
+			.map((each) => ({ what: each.id, name: `${each.path}:${each.new ?? each.old}: ${plain(each.body)}` })),
+		...(doubt?.body ? [{ what: "body" as const, name: plain(body) }] : []),
+		...(doubt?.verdict === undefined ? [] : [{ what: "verdict" as const, name: t(VERDICTS[doubt.verdict]) }]),
+	];
 	return (
 		<div className={styles.verdict} data-review={comments.length}>
 			<Heading level={3} size={5}>
@@ -337,15 +363,22 @@ function Send({
 			</div>
 			{doubt === undefined ? null : (
 				<>
-					<Text>{t("reviewDoubt", doubt.ids.length, doubt.body)}</Text>
-					<div className={styles.buttons}>
-						<Button density="compact" hierarchy="secondary" onClick={() => settle(true)}>
-							{t("reviewThere")}
-						</Button>
-						<Button density="compact" hierarchy="secondary" onClick={() => settle(false)}>
-							{t("reviewNotThere")}
-						</Button>
-					</div>
+					<Text>{t("reviewDoubt")}</Text>
+					<ul className={styles.list} data-review-doubt="">
+						{inDoubt.map(({ what, name }) => (
+							<li className={styles.pending} key={what}>
+								<Said>{name}</Said>
+								<div className={styles.buttons}>
+									<Button density="compact" hierarchy="secondary" onClick={() => settle(true, what)}>
+										{t("reviewThere")}
+									</Button>
+									<Button density="compact" hierarchy="secondary" onClick={() => settle(false, what)}>
+										{t("reviewNotThere")}
+									</Button>
+								</div>
+							</li>
+						))}
+					</ul>
 				</>
 			)}
 			{said === undefined ? null : said.bad ? (

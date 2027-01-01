@@ -8,6 +8,8 @@ import styles from "./pull-requests.module.css";
 
 /** What was typed and not sent, by what it is for: a thread's field goes away when somebody resolves the thread. */
 const drafts = new Map<string, string>();
+/** The fields whose text is on its way. */
+const sending = new Set<string>();
 /** Two views may show the same field: both have its one text. */
 const listeners = new Set<() => void>();
 
@@ -38,10 +40,14 @@ export function Write({
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(start || drafts.has(draft));
 	const body = useSyncExternalStore(listen, () => drafts.get(draft) ?? "");
+	const out = useSyncExternalStore(listen, () => sending.has(draft));
+	const tell = () => {
+		for (const changed of listeners) changed();
+	};
 	const type = (text: string) => {
 		if (text === "") drafts.delete(draft);
 		else drafts.set(draft, text);
-		for (const changed of listeners) changed();
+		tell();
 	};
 	const close = () => {
 		setOpen(false);
@@ -54,15 +60,23 @@ export function Write({
 			</Button>
 		);
 	const send = async () => {
-		if (!(await onSend(body))) return;
-		type("");
-		close();
+		if (sending.has(draft)) return;
+		sending.add(draft);
+		tell();
+		try {
+			if (!(await onSend(body))) return;
+			if (drafts.get(draft) === body) type("");
+			close();
+		} finally {
+			sending.delete(draft);
+			tell();
+		}
 	};
 	return (
 		<div className={styles.write}>
-			<TextArea aria-label={label} autoFocus disabled={busy} maxLength={30_000} onValueChange={type} rows={3} value={body} />
+			<TextArea aria-label={label} autoFocus disabled={busy || out} maxLength={30_000} onValueChange={type} rows={3} value={body} />
 			<div className={styles.buttons}>
-				<Button disabled={body.trim() === ""} hierarchy="primary" onClick={() => void send()} pending={busy}>
+				<Button disabled={body.trim() === ""} hierarchy="primary" onClick={() => void send()} pending={busy || out}>
 					{children}
 				</Button>
 				<Button hierarchy="tertiary" onClick={close}>
