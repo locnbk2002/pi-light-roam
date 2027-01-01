@@ -29,7 +29,11 @@ const HANGS = 300_000;
 
 const { values, positionals } = parseArgs({
 	allowPositionals: true,
-	options: { "test-concurrency": { type: "string" }, "test-name-pattern": { type: "string", multiple: true } },
+	options: {
+		"test-concurrency": { type: "string" },
+		"test-name-pattern": { type: "string", multiple: true },
+		hangs: { type: "string" }, // another limit than HANGS, for the test of this file
+	},
 });
 const place = (file) => (LONG.includes(file) ? LONG.indexOf(file) : LONG.length);
 const files = globSync(["plugins/*/test/*.test.ts", "scripts/test/*.test.mjs"])
@@ -42,9 +46,22 @@ const fitting = Math.max(1, Math.min(availableParallelism() - 1, Math.floor(MEMO
 const concurrency = Number(values["test-concurrency"] ?? fitting);
 if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("--test-concurrency takes a number from 1 on");
 console.log(`${files.length} files, ${concurrency} at a time (${MEMORY.toFixed(1)} GB)`);
-run({ files, concurrency, timeout: HANGS, testNamePatterns: values["test-name-pattern"] })
+const hangs = Number(values.hangs ?? HANGS);
+
+// Node ends a case after its time, but waits for ever for a file whose process does not end. No case takes longer than
+// `hangs`, so when none has ended for a good while longer, what still runs is stopped.
+const stop = new AbortController();
+const watchdog = setTimeout(() => {
+	console.error(`No test ended for ${(hangs * 1.2) / 1000} seconds: the files still running are stopped`);
+	process.exitCode = 1;
+	stop.abort();
+}, hangs * 1.2);
+
+run({ files, concurrency, timeout: hangs, signal: stop.signal, testNamePatterns: values["test-name-pattern"] })
+	.on("test:complete", () => watchdog.refresh())
 	.on("test:fail", () => {
 		process.exitCode = 1;
 	})
+	.on("end", () => clearTimeout(watchdog))
 	.compose(spec)
 	.pipe(process.stdout);

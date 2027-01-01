@@ -34,6 +34,7 @@ import {
 	testModelProvider,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
+import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import { UNUSED_BUILT_INS } from "../../../scripts/test/unused-built-ins.ts";
 import { ModelListKind } from "../../models/contract.ts";
 import { OpenaiKind } from "./openai/contract.ts";
@@ -229,6 +230,19 @@ export class World {
 					: await ctx.get(AgentConversation, { session, conversation: subagent });
 			const read = withTicks(agent, "read")!;
 			return resultsOf(await until(read.view, (now) => now !== null, ctx));
+		});
+	}
+
+	/** Every tool result the session's agent ever got, in order: `results` has only those among its newest entries. */
+	history(session: SessionId): Promise<readonly Result[]> {
+		return this.asOwner(async (ctx) => {
+			const read = withTicks(await this.main(session, ctx), "read")!;
+			const entries: EntryRecord[] = [];
+			for (let minEntry = 1 as EntryRecord["id"]; ; minEntry = (entries.at(-1)!.id + 1) as EntryRecord["id"]) {
+				const page = (await read.entries({ limit: 100, order: "ascending", minEntry }, ctx)).items as EntryRecord[];
+				entries.push(...page);
+				if (page.length < 100) return resultsOf({ entries });
+			}
 		});
 	}
 

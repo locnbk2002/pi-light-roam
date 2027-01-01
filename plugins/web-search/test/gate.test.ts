@@ -129,14 +129,13 @@ test("an agent at work has exactly one search before, during and after an update
 			const session = await world.session([...Array<string>(STEPS).fill(LIST), "Done."]);
 			await world.send(session);
 			await eventually("the agent is at work", async () => (await world.results(session)).length > 2);
-			// Read now: a conversation opened later shows only its newest entries.
-			const before = (await world.results(session)).map((result) => scriptValue(result));
 			await set(own);
 			await world.server.apply(BACKGROUND_CONTEXT);
-			const seen = (await world.finished(session)).map((result) => scriptValue(result) as string[]);
+			await world.finished(session);
+			const seen = (await world.history(session)).map((result) => scriptValue(result) as string[]);
+			assert.equal(seen.length, STEPS);
 			for (const [step, names] of seen.entries()) assert.equal(names.length, 1, `step ${step}: ${names}`);
-			assert.deepEqual(before, before.map(() => [from]));
-			assert.deepEqual(seen.at(-1), [to]);
+			assert.deepEqual([seen[0], seen.at(-1)], [[from], [to]]);
 		}
 		assert.deepEqual(world.server.errors, []);
 	} finally {
