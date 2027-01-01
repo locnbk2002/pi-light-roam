@@ -52,7 +52,7 @@ import { GaveUp, type Note, WaitNote, type Waiting, Waits } from "./contract.ts"
 import { fallbackIn } from "./fallback.ts";
 import { isResetLimit, resetIn } from "./limits.ts";
 import { autoContinuePlugin } from "./plugin.ts";
-import { attemptsIn, type Facts, hasOutput, type Model, resumeAt, type Seen, stands, TRIES_MAX, type Wait } from "./rules.ts";
+import { attemptsIn, type Facts, hasOutput, type Model, resumeAt, same, type Seen, stands, TRIES_MAX, type Wait } from "./rules.ts";
 import { usedUpUntil } from "./usage.ts";
 
 type State = {
@@ -86,7 +86,6 @@ type Runtime = TaskRuntime<Input, Phase, null, object>;
 
 /** "Continue now". */
 const Now = defineSignal({ name: autoContinuePlugin.id("now"), version: 1, schema: obj({}) });
-const NOW = "now";
 
 /** How long the model change of `locbt.model-fallback` has the floor before this plugin looks. */
 const SETTLE_MS = 20_000;
@@ -103,13 +102,13 @@ const ENTRIES = 50;
 /** The conversations that wait, for the page. */
 const Published = autoContinuePlugin.registry<readonly Waiting[], readonly Waiting[]>("waiting", { version: 1 });
 
-const ASKED = autoContinuePlugin.id("asked");
+const ASKING = autoContinuePlugin.id("asking");
 
 const AUTHOR = { kind: "plugin", plugin: autoContinuePlugin.name, name: "Auto-continue" } as const;
 
 const GO_ON =
-	"A usage limit of the model stopped your last run before it was done. The limit should be over now, and nobody has written since. " +
-	"Go on with that work. First look at what is done already: the results of finished tool calls are in this conversation, so do not " +
+	"A usage limit of the model stopped your last run before it was done. The limit should be over now. " +
+	"Go on with that work; if a person's message was waiting too, that one comes first. First look at what is done already: the results of finished tool calls are in this conversation, so do not " +
 	"make those calls again, and check the effect of a call that has no result before you repeat it. What waits for a person's answer " +
 	"or approval still waits for it.";
 
@@ -173,8 +172,8 @@ class Waiter {
 				},
 			},
 			abort: async (_task, runtime, context) => {
-				const asked = await runtime.memo<RequestId>(ASKED, context);
-				if (asked !== undefined) await this.#withdraw(asked, context);
+				const model = await runtime.memo<string>(ASKING, context);
+				if (model !== undefined) await this.#withdraw(model, runtime, context);
 				await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
 			},
 		});
@@ -204,7 +203,7 @@ class Waiter {
 					seen = await until(this.#harness, (open) => open !== undefined && open !== last, ctx);
 					await seen!.ready(ctx);
 					// What a stopped worker left.
-					for (const id of this.#conversations()) void this.#check(id).then(() => this.#begin(id, true));
+					for (const id of this.#conversations()) void this.#takeUp(id);
 				}
 			} finally {
 				this.#ended = true;
@@ -218,12 +217,23 @@ class Waiter {
 		const open = this.#open();
 		const wait = this.#waits.get(id);
 		if (open === undefined || wait === undefined || wait.failed !== failed || wait.at === null) return false;
-		return (await open.durable.signal(wait.waiter as TaskId, Now, NOW, {}, context)) === "delivered";
+		return (await open.durable.signal(wait.waiter as TaskId, Now, String(wait.round), {}, context)) === "delivered";
 	}
 
 	/** "Do not continue". */
 	async cancel(id: ConversationId, failed: number): Promise<boolean> {
 		return (await this.#drop(id, (wait) => wait.failed === failed)) === true;
+	}
+
+	/** Goes on in a new worker with what a stopped one left. */
+	async #takeUp(id: ConversationId): Promise<void> {
+		const open = this.#open();
+		const wait = (await open?.durable.snapshot(StateDoc, id, BACKGROUND_CONTEXT))?.wait ?? undefined;
+		const waiter = wait && (await open?.durable.getTask(wait.waiter as TaskId, BACKGROUND_CONTEXT));
+		// A task that broke waits for nothing any more.
+		if (wait !== undefined && (waiter === undefined || waiter.state.status === "terminal")) await this.cancel(id, wait.failed);
+		else await this.#check(id);
+		await this.#begin(id, true);
 	}
 
 	/** Starts to wait for the failure the conversation stands at, if it is a limit and was not looked at before. */
@@ -239,9 +249,10 @@ class Waiter {
 				// A subagent's parent hears of the failure and decides.
 				if (state.seen === failed || this.#isSubagent(id) || (await tx.conversation(id))?.owner !== undefined) return undefined;
 				const { items } = await tx.scanEntries({ conversationId: id, order: "descending" }, ENTRIES);
-				const { output, at, progress } = attemptsIn(items.map(seenOf), first);
-				const now = Date.now();
-				if (late && (at === undefined || now - at > FRESH_MS)) return undefined;
+				const { output, progress } = attemptsIn(items.map(seenOf), first);
+				const at = (await tx.task(failed))?.endedAt;
+				if (late && (at === undefined || Date.now() - at > FRESH_MS)) return undefined;
+				const { run: stopped } = await tx.doc(StopsDoc, id);
 				const { choice, stops } = await this.#facts(tx, id);
 				const author = first === undefined ? undefined : inputAuthor(await tx.entry(first));
 				const mine = author?.kind === "plugin" && author.plugin === autoContinuePlugin.name;
@@ -249,13 +260,14 @@ class Waiter {
 				const old = state.wait?.waiter;
 				state.seen = failed;
 				state.wait = null;
-				// Once an answer had begun, a person decides.
-				if (output || choice === undefined) return old;
-				const input = { failed, reset: resetIn(failure.detail!, at ?? now) ?? null, tries };
+				// Once an answer had begun, or after a Stop in the moment since, a person decides.
+				const wasStopped = stopped !== undefined && stopped.id === (stopped.kind === "task" ? failed : failure.inputs[0]);
+				if (output || choice === undefined || wasStopped) return old;
+				const input = { failed, reset: resetIn(failure.detail!, at ?? Date.now()) ?? null, tries };
 				const ownership = { kind: "conversation" } as const;
 				const waiter = await tx.createTask(this.task, input, { ownership, conversationId: id, background: true });
 				const from = { provider: choice.provider, model: choice.model };
-				state.wait = { failed, from, stops, last: items[0]?.id ?? 0, waiter, at: null };
+				state.wait = { failed, from, stops, last: items[0]?.id ?? 0, waiter, round: 0, at: null };
 				return old;
 			}, BACKGROUND_CONTEXT);
 			if (before !== undefined) await open.durable.abortTask(before as TaskId, BACKGROUND_CONTEXT);
@@ -280,14 +292,15 @@ class Waiter {
 		await runtime.commit(async (tx) => {
 			const state = await tx.doc(StateDoc, id);
 			if (!stands(plainOf(state).wait, failed, await this.#facts(tx, id))) return over(state, failed);
-			state.wait!.at = giveUp ? null : at;
+			const round = state.wait!.round + 1;
+			Object.assign(state.wait!, { at: giveUp ? null : at, round });
 			if (giveUp) {
 				await note(tx, id, { kind: "gave-up", model });
 				return { status: "running", checkpoint: { phase: "ask" } };
 			}
 			if (!plan.noted) await note(tx, id, { kind: "waits", model, reset: own ?? null, task: failed });
 			const checkpoint = { phase: "due", others, tries, reset: null, noted: true } as const;
-			return { status: "sleeping", until: at, signals: [Now.key(NOW)], checkpoint };
+			return { status: "sleeping", until: at, signals: [Now.key(String(round))], checkpoint };
 		}, context);
 		await this.#publish(id);
 	}
@@ -324,18 +337,15 @@ class Waiter {
 		const id = runtime.conversationId;
 		const now = await this.#read(id, input.failed, context);
 		if (now === undefined) return this.#end(input, runtime, context);
-		const origin = { conversationId: id, callId: `${autoContinuePlugin.name}:${input.failed}`, taskId: runtime.taskId };
-		const why = "The session went on several times after a usage limit and was stopped again each time.";
 		let request: RequestId;
 		try {
-			const question = { input: { model: this.#nameOf(now.choice, runtime) }, why };
-			({ request } = await raiseAsAgents(GaveUp, question, withRequestInvocation(origin, context)));
+			// Kept first: who ends this task finds the question, also one whose receipt never came.
+			request = await this.#raise(await runtime.memo(ASKING, this.#nameOf(now.choice, runtime), context), runtime, context);
 		} catch (error) {
 			if (context.abortSignal?.aborted) throw error;
 			this.#report("asking in the Inbox", error);
 			return this.#end(input, runtime, context);
 		}
-		await runtime.memo<RequestId>(ASKED, request, context);
 		const checkpoint = { phase: "answered", request } as const;
 		await runtime.commit(() => ({ status: "sleeping", signals: [RequestSettled.key(request)], checkpoint }), context);
 	}
@@ -396,7 +406,7 @@ class Waiter {
 		const { count: stops } = await tx.doc(StopsDoc, id);
 		const { wait } = await tx.doc(StateDoc, id);
 		const agent = model === undefined ? undefined : { provider: model.provider, model: model.modelId };
-		const returned = wait !== null && fallbackIn(await since(tx, id, wait.last)).returned;
+		const returned = wait === null ? undefined : fallbackIn(await since(tx, id, wait.last)).returned;
 		return { running: run !== undefined, failure: runFailure?.taskId, stops, choice: this.#choiceOf(id) ?? agent, returned };
 	}
 
@@ -430,11 +440,21 @@ class Waiter {
 		return chord((ctx) => usedUpUntil(session, model, host, ctx), context);
 	}
 
-	async #withdraw(request: RequestId, context: Context): Promise<void> {
+	/** Raises the question of a task. The same task always gets the same one. */
+	async #raise(model: string, { conversationId, taskId }: Runtime, context: Context): Promise<RequestId> {
+		const why = "The session went on several times after a usage limit and was stopped again each time.";
+		const origin = { conversationId, callId: autoContinuePlugin.name, taskId };
+		return (await raiseAsAgents(GaveUp, { input: { model }, why }, withRequestInvocation(origin, context))).request;
+	}
+
+	async #withdraw(model: string, runtime: Runtime, context: Context): Promise<void> {
 		const { session } = this.#runtime.value;
-		await chord(async (ctx) => (await ctx.get(SessionRequestWrites, { session })).withdraw({ request }, ctx), context).catch(
-			(error: unknown) => this.#report("taking the question back", error),
-		);
+		try {
+			const request = await this.#raise(model, runtime, context);
+			await chord(async (ctx) => (await ctx.get(SessionRequestWrites, { session })).withdraw({ request }, ctx), context);
+		} catch (error) {
+			this.#report("taking the question back", error);
+		}
 	}
 
 	/** Shows the page what is stored now. */
@@ -479,9 +499,9 @@ function over(state: State, failed: number) {
 
 /** Waits with the model that the model change went back to, so that a person's later choice is told apart from it. */
 async function adopt(tx: Tx, id: ConversationId, state: State, { returned, choice }: Facts): Promise<void> {
-	if (!returned || choice === undefined || state.wait === null) return;
+	if (returned === undefined || state.wait === null || !same(choice, returned)) return;
 	const last = await tx.latestEntryId(id);
-	state.wait.from = { provider: choice.provider, model: choice.model };
+	state.wait.from = { provider: returned.provider, model: returned.model };
 	if (last !== undefined) state.wait.last = last;
 }
 
@@ -505,5 +525,5 @@ function seenOf(entry: EntryRecord): Seen {
 	const read = first !== undefined && first.role !== "system";
 	if (entry.kind !== AssistantEntry.kind || first?.role !== "assistant") return { id: entry.id, read };
 	const ok = first.stopReason !== "error" && first.stopReason !== "aborted";
-	return { id: entry.id, read, answer: { ok, output: hasOutput(first.content), at: first.timestamp } };
+	return { id: entry.id, read, answer: { ok, output: hasOutput(first.content) } };
 }

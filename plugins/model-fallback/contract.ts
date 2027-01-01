@@ -25,7 +25,7 @@ export const Recovery = modelFallbackPlugin.remote("recovery", {
  * - `offer`: it did not go on, and a person may let it; `why`: because the failed answer had begun already,
  *   the failure is old, or it was the summary of the conversation that failed.
  * - `none`: no other model can be used now; `reset` is the earliest one known of all.
- * - `returned`: the session is back on `to`.
+ * - `returned`: the session is back on `to`; `model` is the same for other plugins, which wait for it (`locbt.auto-continue`).
  */
 export type Note =
 	| { readonly kind: "switched"; readonly from: string; readonly to: string; readonly reset: number | null; readonly continued: boolean }
@@ -38,6 +38,6 @@ export type Note =
 			readonly why: Wait;
 	  }
 	| { readonly kind: "none"; readonly from: string; readonly reset: number | null }
-	| { readonly kind: "returned"; readonly to: string };
+	| { readonly kind: "returned"; readonly to: string; readonly model?: { readonly provider: string; readonly model: string } };
 
 export const FallbackNote = modelFallbackPlugin.entry<Note>("note");

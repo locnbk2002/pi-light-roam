@@ -460,7 +460,7 @@ class Fallback {
 			const fresh = await tx.doc(StateDoc, id);
 			if (fresh.away === null) return;
 			fresh.away = null;
-			await note(tx, id, { kind: "returned", to: candidate.name });
+			await note(tx, id, { kind: "returned", to: candidate.name, model: { provider: home.provider, model: home.model } });
 		}, ctx);
 	}
 

@@ -13,6 +13,8 @@ export type Wait = {
 	last: number;
 	/** The durable task that waits. */
 	waiter: number;
+	/** Counts its sleeps: "Continue now" wakes exactly the one it was shown for. */
+	round: number;
 	/** When it goes on; `null`: that is not decided yet, or it gave up and asks a person. */
 	at: number | null;
 };
@@ -25,14 +27,19 @@ export type Facts = {
 	readonly stops: number;
 	/** The model chosen for the conversation. */
 	readonly choice: Model | undefined;
-	/** Whether `locbt.model-fallback`, and no person, chose it since `Wait.last`. */
-	readonly returned: boolean;
+	/** The model that `locbt.model-fallback`, and no person, went back to since `Wait.last`. */
+	readonly returned: Model | undefined;
 };
 
 /** Whether the conversation still stands where the limit left it: no message, no Stop and no other choice came since. */
 export function stands(wait: Wait | null, failed: number, { running, failure, stops, choice, returned }: Facts): wait is Wait {
 	if (wait === null || wait.failed !== failed || running || failure !== failed || stops !== wait.stops) return false;
-	return returned || (choice?.provider === wait.from.provider && choice.model === wait.from.model);
+	return same(choice, wait.from) || same(choice, returned);
+}
+
+/** Whether both name one model of one account. */
+export function same(a: Model | undefined, b: Model | undefined): boolean {
+	return a !== undefined && b !== undefined && a.provider === b.provider && a.model === b.model;
 }
 
 /** How often a session goes on, or looks again, without one answer of a model in between. */
@@ -69,26 +76,24 @@ function spreadOf(key: string): number {
 export type Seen = {
 	readonly id: number;
 	/** How a model's answer ended, and whether it showed text or asked for a tool; missing for every other entry. */
-	readonly answer?: { readonly ok: boolean; readonly output: boolean; readonly at: number };
+	readonly answer?: { readonly ok: boolean; readonly output: boolean };
 	/** Whether the model reads it. What only people see says nothing about a request. */
 	readonly read: boolean;
 };
 
 /**
- * The attempts at the last request: whether one of them had already shown something, and when the newest one ended.
+ * The attempts at the last request: whether one of them had already shown something.
  * `progress`: whether a model answered since the entry `first`, at which the run began.
  */
 export function attemptsIn(newestFirst: readonly Seen[], first: number | undefined) {
 	let output = false;
-	let at: number | undefined;
 	for (const { answer, read } of newestFirst) {
 		if (answer === undefined && !read) continue;
 		if (answer === undefined || answer.ok) break;
 		output ||= answer.output;
-		at ??= answer.at;
 	}
 	const progress = newestFirst.some(({ id, answer }) => answer?.ok === true && first !== undefined && id >= first);
-	return { output, at, progress };
+	return { output, progress };
 }
 
 /** Whether a failed answer showed a person text or asked for a tool. Thinking alone is neither. */
