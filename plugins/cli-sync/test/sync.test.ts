@@ -20,14 +20,13 @@ const AT_ONCE = { concurrency: 2 };
 const inWorld = (title: string, script: readonly string[], run: (w: World) => Promise<void>, all = false) =>
 	it(title, async () => {
 		const w = await world(script, all);
-		let errors: unknown[];
-		try {
-			await run(w);
-		} finally {
-			errors = w.t.errors.slice();
-			await w.close();
-		}
-		assert.deepEqual(errors, [], "the server reported no failure");
+		const failures: unknown[] = [];
+		const noted = (error: unknown) => void failures.push(error);
+		await run(w).catch(noted);
+		failures.push(...w.t.errors.map((error) => new Error("the server reported a failure", { cause: error })));
+		await w.close().catch(noted);
+		if (failures.length > 1) throw new AggregateError(failures, "the case, its server or its end failed");
+		if (failures.length === 1) throw failures[0];
 	});
 
 const quiet = (ms: number) => new Promise((done) => setTimeout(done, ms));
