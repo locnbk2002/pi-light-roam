@@ -66,7 +66,8 @@ the server, the page or an agent: `gh` and `glab` read their own. What hosts sen
 - The newest 50 pull requests and 30 runs of a list, the last 256 KB of a log, 500 changed files on GitHub, and no changes of a
   file above 200,000 characters or after 3 million in all.
 - GitHub has a job's log only once the job ended, and stops only a whole run. Manual jobs of GitLab start on its own page.
-- GitLab takes a review's comments one by one. If it stops on the way, the pane keeps what was not sent and says so.
+- GitLab takes a review's comments one by one. If it stops on the way, the pane keeps what was not sent and says so. When a
+  host gave no answer, nothing is sent again until you say whether that part arrived.
 - GitLab approves only if the host's own rules offer it. `rebase` is the host's setting there, not a choice here.
 - Proxy settings of the machine pass through the server, also a password in them.
 - No webhooks: news takes up to a minute.

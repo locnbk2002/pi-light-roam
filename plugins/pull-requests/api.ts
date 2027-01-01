@@ -46,6 +46,15 @@ export class Api {
 		}
 	}
 
+	/**
+	 * Refuses when the host's program is signed in as another one by now. `glab` has one account for a host and can't be told
+	 * which, so this comes right before each write; `gh` is always told.
+	 */
+	async same(): Promise<void> {
+		if (this.account.provider !== "gitlab") return;
+		if (record(await this.rest("GET", "user")).username !== this.account.login) throw new HostError(412, "");
+	}
+
 	/** The last `most` bytes of the text at `path`. */
 	async tail(path: string, most: number): Promise<string> {
 		// A log has escape sequences, which `gh` holds back unless told; older ones don't know the option.
@@ -112,6 +121,7 @@ export function told(error: unknown, { host, login }: Pick<Account, "host" | "lo
 	if (status === 401) return refusal(messages.message("signedOut", host));
 	if (status === 404) return refusal(messages.message("notThere", login));
 	if (status === 409) return refusal(messages.message("changed", message));
+	if (status === 412) return refusal(messages.message("otherAccount", host, login));
 	if (status === 413) return refusal(messages.message("tooLong"));
 	if (status === 429 || /rate limit/i.test(message)) return refusal(messages.message("tooOften", host));
 	return refusal(messages.message("hostSays", host, message || String(status)));
