@@ -27,6 +27,7 @@ describe("the agents' text", () => {
 			lines.map((line) => line.includes("no level set")),
 			[false, false, true, true, false],
 		);
+		assert.match(lines[2]!, /judge it yourself, unless a section `effort-judge` says/);
 	});
 
 	it("says when a role's model is not known to be of another vendor", () => {

@@ -11,10 +11,18 @@ one, sessions run as before and agents are told to choose a reviewer from anothe
 
 1. Open **Settings** of the place: Global, a project or another workspace.
 2. Choose **Model list**. In a place that inherits one, choose **Override here** first to make its own.
-3. Under **Add a model**, pick a model. The picker shows what the connected providers offer there. Then set its
-   **Thinking** level.
+3. Under **Add a model**, pick a model. The picker shows what the connected providers offer there. Its **Thinking** level
+   is **Automatic** until you choose another one, also when the model takes the place of another.
 4. The arrows change the order, the bin removes a model.
 5. Under **Models for roles**, type a role's name and pick its model.
+
+**Automatic** means that the level is set for each task: by a small model where the plugin
+[`locbt.effort-judge`](../effort-judge/README.md) is on, else by the agent, starting from `medium`. Any other level is your
+choice, and it stays, whatever the task.
+
+**A `medium` from before.** Settings used to save `medium` with every model picked, whether you chose it or not. The list
+cannot tell the two apart, so a saved `medium` stays and counts as chosen. If you did not mean it, open **Model list**,
+press the model's **Thinking** level and pick **Automatic**. An entry without a level is automatic already.
 
 Changes in Settings are saved at once; an **Override here** is saved with **Make**. The nearest list applies whole:
 lists are not merged, and an empty one means "no list here".
@@ -61,7 +69,7 @@ In the Pi's `pi.json` (`~/.config/pi/server/<name>/pi.json`):
   provider's type, such as `anthropic`, matches nothing unless an account is called that.
 - When several accounts on offer have that name, the entry is skipped and Settings says so. Rename one, or pick the model
   in Settings.
-- `thinking` is optional. Without it agents choose the level themselves, starting from `medium`.
+- `thinking` is optional. Without it the level is **Automatic**.
 - A list takes 8 models and 16 roles. `pi-roam config check` says why a value was not applied.
 - Pi Roam applies the file when it changes. A later change in Settings stands until then.
 - Pi Roam reads such values for Global only. Other places are set in Settings.

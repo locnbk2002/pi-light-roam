@@ -16,7 +16,8 @@
       "plugins/models",
       "plugins/cli-sync",
       "plugins/web-search",
-      "plugins/git-graph"
+      "plugins/git-graph",
+      "plugins/effort-judge"
     ]
   },
   "pi": {

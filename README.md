@@ -8,6 +8,7 @@
 | [`plugins/cli-sync`](plugins/cli-sync/README.md) | `locbt.cli-sync`: sessions of the pi CLI and Pi Roam in step, both ways. With an extension for the CLI |
 | [`plugins/web-search`](plugins/web-search/README.md) | `locbt.web-search`: a web search for agents, beside the kit from 0.16.0 on |
 | [`plugins/git-graph`](plugins/git-graph/README.md) | `locbt.git-graph`: the history of a session's repository as a graph beside the chat |
+| [`plugins/effort-judge`](plugins/effort-judge/README.md) | `locbt.effort-judge`: a small model sets the thinking level of each subagent |
 | `scripts/test-pi.sh` | A throwaway Pi on `127.0.0.1:8810`, separate from your own Pi |
 | `scripts/link-skills.mjs` | Links the pi-light kit's skills into Pi Roam |
 | `scripts/mac-install.sh` | Installs the kit on the Mac mini, for root alone. Guide: [docs/mac-install.md](docs/mac-install.md) |

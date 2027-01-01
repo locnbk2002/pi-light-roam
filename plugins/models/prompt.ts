@@ -11,6 +11,12 @@ import { differentVendors, type Vendor, vendorOf } from "./vendor.ts";
 /** The section's key, and its tag in the prompt. The kit's text for Pi Roam refers to it by this name. */
 export const SECTION = "model-list";
 
+/**
+ * Said of a model whose level is "Automatic". The list works with and without the judge, so this holds in both cases. The
+ * kit's text for Pi Roam, of any version, goes by the words "no level set".
+ */
+const AUTOMATIC = "no level set: judge it yourself, unless a section `effort-judge` says that it is chosen for you";
+
 const LOOK = "`pi__providers__model_provider__models({})`";
 
 /** The text for an agent running on model `running`, with `list` in effect and `rows` on offer to it. */
@@ -71,7 +77,7 @@ function noReviewer(author: Vendor | undefined): string {
 
 /** A model as the spawn tool takes it, with what there is to say about it. */
 function shown({ choice: { provider, model, thinking }, levelSet }: OfferedModel, note?: string): string {
-	const notes = [levelSet ? undefined : "no level set: judge it yourself", note].filter((each) => each !== undefined);
+	const notes = [levelSet ? undefined : AUTOMATIC, note].filter((each) => each !== undefined);
 	return `${quoted({ provider, model, thinking })}${notes.length === 0 ? "" : ` (${notes.join("; ")})`}`;
 }
 
