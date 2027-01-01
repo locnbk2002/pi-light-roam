@@ -3,7 +3,7 @@
 // switched off; a hold then waits, so bound it with a deadline and go on as with "unknown".
 //
 //   const usage = await ctx.get(SessionUsage, { session });      // in the session's own worker, or on the server
-//   await until(usage.complete, (complete) => complete, limited); // no account waits to be read
+//   await until(usage.complete, (complete) => complete, limited); // each was read, or failed to be
 //   usage.accounts.value.find((account) => account.provider === provider);
 //
 // Nothing here names a person: no sign-in, no mail address, no account id of the provider, no name of the account.
